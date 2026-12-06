@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Lock, ShieldCheck, KeyRound, Sparkles, Eye, EyeOff } from 'lucide-react';
+import { Lock, KeyRound, Sparkles, Eye, EyeOff } from 'lucide-react';
 import { apiFetch, setSessionToken } from '../lib/api';
+import { AuraLogo } from './AuraLogo';
 
 interface VaultLockScreenProps {
   initialized: boolean;
@@ -57,9 +58,7 @@ export function VaultLockScreen({ initialized, onUnlocked }: VaultLockScreenProp
 
       <div className="w-full max-w-md bg-[#111622]/90 backdrop-blur-xl border border-white/10 rounded-2xl p-7 shadow-2xl relative z-10">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500/20 to-cyan-500/20 border border-indigo-400/30 flex items-center justify-center">
-            <ShieldCheck className="w-6 h-6 text-cyan-400" />
-          </div>
+          <AuraLogo size={46} className="rounded-xl shadow-lg shadow-indigo-500/20" />
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-white flex items-center gap-2">
               AURA <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium">AES-256-GCM</span>

@@ -11,6 +11,7 @@ import {
   User,
   BarChart3,
 } from 'lucide-react';
+import { AuraLogo } from './AuraLogo';
 import type { ProfileId } from '../types';
 
 export type NavTab = 'dashboard' | 'chat' | 'meetings' | 'studio' | 'calendar' | 'workspace' | 'settings';
@@ -52,9 +53,7 @@ export function SidebarNav({
           {/* Brand */}
           <div className="flex items-center justify-between px-1">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center text-slate-950 font-bold text-sm shadow-lg shadow-indigo-500/20">
-                A
-              </div>
+              <AuraLogo size={36} className="shadow-lg shadow-indigo-500/20 rounded-xl" />
               <div>
                 <div className="text-sm font-semibold text-white tracking-wide">AURA</div>
                 <div className="text-[11px] text-slate-400">Secretária & Copiloto</div>
@@ -147,9 +146,7 @@ export function SidebarNav({
       {/* Mobile Top Header */}
       <header className="md:hidden flex items-center justify-between px-4 py-3 bg-[#0D1018]/95 backdrop-blur border-b border-white/8 sticky top-0 z-30">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center text-slate-950 font-bold text-xs">
-            A
-          </div>
+          <AuraLogo size={30} className="rounded-lg" />
           <span className="font-semibold text-sm text-white">AURA</span>
         </div>
 

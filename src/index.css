@@ -10,9 +10,9 @@
     color: #e2e8f0;
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
   }
 
-  /* Custom sleek scrollbars */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -27,6 +27,27 @@
   ::-webkit-scrollbar-thumb:hover {
     background: rgba(148, 163, 184, 0.38);
   }
+}
+
+.aura-ambient-bg {
+  background-image:
+    radial-gradient(ellipse 70% 40% at 50% -10%, rgba(99, 102, 241, 0.08), transparent 70%),
+    radial-gradient(ellipse 45% 30% at 85% 0%, rgba(34, 211, 238, 0.05), transparent 70%);
+}
+
+@keyframes auraFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.aura-fade-in {
+  animation: auraFadeIn 180ms ease-out;
 }
 
 @keyframes auraPulse {

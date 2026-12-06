@@ -9,6 +9,8 @@ import {
   Wand2,
   AlertTriangle,
   Clock,
+  BarChart3,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { MarkdownText } from './MarkdownText';
@@ -120,6 +122,13 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
             <Mic className="w-4 h-4" />
             Nova Reunião ao Vivo
           </button>
+          <button
+            onClick={() => onNavigate('studio')}
+            className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-slate-200 font-medium text-xs flex items-center gap-2 hover:bg-white/10 transition cursor-pointer"
+          >
+            <BarChart3 className="w-4 h-4 text-cyan-400" />
+            Estúdio & Painéis
+          </button>
         </div>
       </div>
 
@@ -163,9 +172,16 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
         </form>
 
         {cmdReply && (
-          <div className="p-3.5 rounded-xl bg-[#090B10] border border-indigo-500/25 text-xs text-slate-200 space-y-2">
+          <div className="p-3.5 rounded-xl bg-[#090B10] border border-indigo-500/25 text-xs text-slate-200 space-y-2 relative">
+            <button
+              onClick={() => setCmdReply(null)}
+              title="Fechar resposta"
+              className="absolute top-3 right-3 p-1 rounded-lg text-slate-500 hover:text-white hover:bg-white/5 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
             {cmdActions.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 pr-6">
                 {cmdActions.map((a, i) => (
                   <span key={i} className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                     ✓ {a.summary}
@@ -228,9 +244,17 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
             </button>
           </div>
           {!data?.upcomingEvents.length ? (
-            <p className="text-xs text-slate-500 py-6 text-center">
-              Nenhum compromisso próximo. Peça à AURA para organizar sua agenda.
-            </p>
+            <div className="py-6 text-center space-y-2.5">
+              <p className="text-xs text-slate-500">
+                Nenhum compromisso próximo. Peça à AURA para organizar sua agenda.
+              </p>
+              <button
+                onClick={() => onNavigate('calendar')}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 text-xs hover:bg-cyan-500/20 cursor-pointer"
+              >
+                + Agendar agora
+              </button>
+            </div>
           ) : (
             <div className="space-y-2">
               {data.upcomingEvents.map((ev) => (
@@ -269,9 +293,17 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
             </button>
           </div>
           {!data?.openTasks.length ? (
-            <p className="text-xs text-slate-500 py-6 text-center">
-              Nenhuma tarefa pendente no momento.
-            </p>
+            <div className="py-6 text-center space-y-2.5">
+              <p className="text-xs text-slate-500">
+                Nenhuma tarefa pendente no momento.
+              </p>
+              <button
+                onClick={() => onNavigate('workspace')}
+                className="px-3 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-400/25 text-indigo-300 text-xs hover:bg-indigo-500/20 cursor-pointer"
+              >
+                + Criar tarefa
+              </button>
+            </div>
           ) : (
             <div className="space-y-2">
               {data.openTasks.map((t) => (

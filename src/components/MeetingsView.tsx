@@ -20,6 +20,7 @@ import {
   Printer,
   BarChart3,
   Lightbulb,
+  ChevronDown,
 } from 'lucide-react';
 import { apiFetch, buildWsUrl } from '../lib/api';
 import { downloadTextFile } from '../lib/files';
@@ -57,6 +58,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
   const [confidentiality, setConfidentiality] = useState<ConfidentialityLevel>(
     profileId === 'work' ? 'restricted' : 'normal'
   );
+  const [showAudioOptions, setShowAudioOptions] = useState(false);
 
   // Live recording state
   const [recordingId, setRecordingId] = useState<string | null>(null);
@@ -538,7 +540,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Título da reunião (ex: Alinhamento Q4 com Diretoria)"
-                className="md:col-span-4 bg-[#090B10] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
+                className="md:col-span-6 bg-[#090B10] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
               />
 
               <div className="md:col-span-4 grid grid-cols-3 bg-[#090B10] border border-white/10 rounded-xl p-1 text-[11px] gap-1">
@@ -571,16 +573,6 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                 </button>
               </div>
 
-              <select
-                value={confidentiality}
-                onChange={(e) => setConfidentiality(e.target.value as ConfidentialityLevel)}
-                className="md:col-span-2 bg-[#090B10] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none"
-              >
-                <option value="normal">Sigilo: Normal</option>
-                <option value="restricted">Sigilo: Restrito (Redação)</option>
-                <option value="local_only">Sigilo: 100% Local</option>
-              </select>
-
               <button
                 onClick={handleStartMeeting}
                 className="md:col-span-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
@@ -590,62 +582,84 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
               </button>
             </div>
 
-            {/* Hardware Microphone Picker */}
-            <div className="flex flex-wrap items-center gap-2 bg-[#090B10] border border-white/8 rounded-xl px-3 py-2 text-xs">
-              <span className="text-slate-400 font-medium shrink-0">Dispositivo de áudio:</span>
-              <select
-                value={selectedDeviceId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedDeviceId(id);
-                  setSavedMicDeviceId(id);
-                }}
-                className="flex-1 min-w-[200px] bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none"
-              >
-                <option value="">Padrão do dispositivo (Automático)</option>
-                {devices.map((d) => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.label}
-                    {d.isExternalHint ? ' (Sala / Externo)' : ''}
-                  </option>
-                ))}
-              </select>
-
+            {/* Progressive Disclosure Toggle */}
+            <div className="flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => refreshAudioDevices(true)}
-                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-200 flex items-center gap-1 cursor-pointer"
+                onClick={() => setShowAudioOptions((v) => !v)}
+                className="text-xs text-slate-400 hover:text-cyan-300 flex items-center gap-1.5 cursor-pointer transition"
               >
-                <RefreshCw className="w-3 h-3" /> Detectar mics
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleMicTest}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
-                  testingMic
-                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-slate-200'
-                }`}
-              >
-                <Volume2 className="w-3 h-3" /> {testingMic ? 'Parar teste' : 'Testar'}
-              </button>
-
-              {testingMic && (
-                <div className="w-24 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-75"
-                    style={{ width: `${Math.round(testLevel * 100)}%` }}
-                  />
-                </div>
-              )}
-
-              {audioSource === 'room_mic' && (
-                <span className="text-[11px] text-emerald-300/90 ml-auto">
-                  Modo Sala: captação ampliada para múltiplas vozes ao redor
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAudioOptions ? 'rotate-180' : ''}`} />
+                <span>
+                  Opções de microfone & sigilo (
+                  {devices.find((d) => d.deviceId === selectedDeviceId)?.label || 'Padrão'} ·{' '}
+                  {confidentiality === 'local_only' ? '100% Local' : confidentiality === 'restricted' ? 'Restrito' : 'Normal'}
+                  )
                 </span>
-              )}
+              </button>
             </div>
+
+            {showAudioOptions && (
+              <div className="flex flex-wrap items-center gap-2 bg-[#090B10] border border-white/8 rounded-xl px-3 py-2.5 text-xs">
+                <span className="text-slate-400 font-medium shrink-0">Microfone:</span>
+                <select
+                  value={selectedDeviceId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedDeviceId(id);
+                    setSavedMicDeviceId(id);
+                  }}
+                  className="flex-1 min-w-[190px] bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none"
+                >
+                  <option value="">Padrão do dispositivo (Automático)</option>
+                  {devices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.label}
+                      {d.isExternalHint ? ' (Sala / Externo)' : ''}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => refreshAudioDevices(true)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" /> Detectar mics
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMicTest}
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
+                    testingMic
+                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                      : 'bg-white/5 hover:bg-white/10 border-white/10 text-slate-200'
+                  }`}
+                >
+                  <Volume2 className="w-3 h-3" /> {testingMic ? 'Parar teste' : 'Testar'}
+                </button>
+
+                {testingMic && (
+                  <div className="w-24 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-75"
+                      style={{ width: `${Math.round(testLevel * 100)}%` }}
+                    />
+                  </div>
+                )}
+
+                <select
+                  value={confidentiality}
+                  onChange={(e) => setConfidentiality(e.target.value as ConfidentialityLevel)}
+                  className="bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none"
+                >
+                  <option value="normal">Sigilo: Normal</option>
+                  <option value="restricted">Sigilo: Restrito</option>
+                  <option value="local_only">Sigilo: 100% Local</option>
+                </select>
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2.5">
