@@ -21,6 +21,7 @@ interface SidebarNavProps {
   onProfileChange: (p: ProfileId) => void;
   privacyShieldEnabled: boolean;
   onLockVault: () => void;
+  onOpenVoice: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: typeof LayoutDashboard }> = [
@@ -39,6 +40,7 @@ export function SidebarNav({
   onProfileChange,
   privacyShieldEnabled,
   onLockVault,
+  onOpenVoice,
 }: SidebarNavProps) {
   return (
     <>
@@ -114,15 +116,27 @@ export function SidebarNav({
           </nav>
         </div>
 
-        {/* Privacy Footer */}
-        <div className="space-y-2">
+        {/* Voice Summon + Privacy Footer */}
+        <div className="space-y-2.5">
+          <button
+            onClick={onOpenVoice}
+            title="Chamar AURA por voz (Alt+A)"
+            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 text-slate-950 font-semibold text-xs flex items-center justify-between shadow-lg shadow-cyan-500/15 hover:opacity-95 transition cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Mic className="w-4 h-4" />
+              Chamar AURA (Voz)
+            </span>
+            <kbd className="px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono">Alt+A</kbd>
+          </button>
+
           <div className="p-3 rounded-xl bg-[#090B10] border border-white/8 text-xs">
             <div className="flex items-center gap-2 font-medium text-slate-200">
               <Shield className={`w-4 h-4 ${privacyShieldEnabled ? 'text-emerald-400' : 'text-amber-400'}`} />
               Escudo {privacyShieldEnabled ? 'Ativo' : 'Pausado'}
             </div>
             <p className="text-[11px] text-slate-500 mt-1">
-              Cofre AES-256-GCM • Atalho voz: <kbd className="px-1 py-0.5 bg-white/5 rounded text-slate-300">Alt+A</kbd>
+              Cofre AES-256-GCM • Sigilo local
             </p>
           </div>
         </div>

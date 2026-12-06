@@ -43,7 +43,7 @@ export async function analyzeMeetingChunk(opts: {
   }
 
   const settings = vault.getSettings();
-  const model = settings.chatModel || 'gemini-2.5-flash';
+  const model = settings.chatModel || 'gemini-3.5-flash-lite';
   const shield = new PrivacyShield(settings.privacyShieldEnabled, settings.customConfidentialTerms);
   const redactionMap = new Map<string, string>();
 
@@ -206,7 +206,7 @@ export async function finalizeMeeting(opts: {
   }
 
   const settings = vault.getSettings();
-  const model = settings.chatModel || 'gemini-2.5-flash';
+  const model = settings.chatModel || 'gemini-3.5-flash-lite';
   const shield = new PrivacyShield(settings.privacyShieldEnabled, settings.customConfidentialTerms);
   const redactionMap = new Map<string, string>();
 

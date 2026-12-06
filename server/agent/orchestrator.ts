@@ -79,7 +79,7 @@ export async function runAgentChat(opts: {
   }
 
   const settings = vault.getSettings();
-  const model = modelOverride || settings.chatModel || 'gemini-2.5-flash';
+  const model = modelOverride || settings.chatModel || 'gemini-3.5-flash-lite';
   const shield = new PrivacyShield(settings.privacyShieldEnabled, settings.customConfidentialTerms);
   const redactionMap = new Map<string, string>();
 

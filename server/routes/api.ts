@@ -133,12 +133,64 @@ export function createApiRouter(opts: {
       const settings = vault.getSettings();
       const ai = new GoogleGenAI({ apiKey });
       const result = await ai.models.generateContent({
-        model: settings.chatModel || 'gemini-2.5-flash',
+        model: settings.chatModel || 'gemini-3.5-flash-lite',
         contents: 'Responda apenas: OK',
       });
       res.json({ ok: true, model: settings.chatModel, reply: result.text?.trim() || 'OK' });
     } catch (err) {
       sendError(res, 400, err);
+    }
+  });
+
+  router.get('/settings/models', async (_req, res) => {
+    const fallbackChat = [
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+    ];
+    const fallbackLive = [
+      'gemini-3.1-flash-live-preview',
+      'gemini-4-live',
+      'gemini-3.8-live',
+    ];
+
+    const apiKey = vault.getSecret('gemini_api_key');
+    if (!apiKey) {
+      res.json({ chatModels: fallbackChat, liveModels: fallbackLive, fromApi: false });
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+      const pager = await ai.models.list();
+      const chatSet = new Set<string>();
+      const liveSet = new Set<string>();
+
+      for await (const m of pager) {
+        const id = (m.name || '').replace(/^models\//, '').trim();
+        if (!id || !id.startsWith('gemini-')) continue;
+        const actions = m.supportedActions || [];
+        if (actions.includes('bidiGenerateContent') || id.includes('live')) {
+          liveSet.add(id);
+        }
+        if (actions.includes('generateContent') || (!actions.length && !id.includes('embedding'))) {
+          chatSet.add(id);
+        }
+      }
+
+      res.json({
+        chatModels: chatSet.size > 0 ? [...chatSet] : fallbackChat,
+        liveModels: liveSet.size > 0 ? [...liveSet] : fallbackLive,
+        fromApi: true,
+      });
+    } catch (err) {
+      res.json({
+        chatModels: fallbackChat,
+        liveModels: fallbackLive,
+        fromApi: false,
+        warning: err instanceof Error ? err.message : String(err),
+      });
     }
   });
 

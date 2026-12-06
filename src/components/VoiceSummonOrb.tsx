@@ -13,12 +13,21 @@ import type { ProfileId } from '../types';
 
 interface VoiceSummonOrbProps {
   profileId: ProfileId;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  hideFloatingButton?: boolean;
   onDataMutated: () => void;
   onGoToSettings: () => void;
 }
 
-export function VoiceSummonOrb({ profileId, onDataMutated, onGoToSettings }: VoiceSummonOrbProps) {
-  const [open, setOpen] = useState(false);
+export function VoiceSummonOrb({
+  profileId,
+  open,
+  onOpenChange,
+  hideFloatingButton = false,
+  onDataMutated,
+  onGoToSettings,
+}: VoiceSummonOrbProps) {
   const [status, setStatus] = useState<'idle' | 'connecting' | 'ready' | 'error'>('idle');
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0);
@@ -50,12 +59,12 @@ export function VoiceSummonOrb({ profileId, onDataMutated, onGoToSettings }: Voi
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
-        setOpen((prev) => !prev);
+        onOpenChange(!open);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [open, onOpenChange]);
 
   const stopSession = () => {
     try {
@@ -197,14 +206,16 @@ export function VoiceSummonOrb({ profileId, onDataMutated, onGoToSettings }: Voi
 
   return (
     <>
-      {/* Floating Summon Button */}
-      <button
-        onClick={() => setOpen(true)}
-        title="Chamar AURA por voz (Alt+A)"
-        className="fixed right-5 bottom-20 md:bottom-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-indigo-500 via-cyan-400 to-emerald-400 text-slate-950 flex items-center justify-center aura-orb-glow hover:scale-105 transition cursor-pointer"
-      >
-        <Mic className="w-6 h-6" />
-      </button>
+      {/* Mobile-only Floating Summon Button (hidden in Chat where mic sits inline) */}
+      {!hideFloatingButton && (
+        <button
+          onClick={() => onOpenChange(true)}
+          title="Chamar AURA por voz (Alt+A)"
+          className="md:hidden fixed right-4 bottom-20 z-40 w-13 h-13 rounded-full bg-gradient-to-br from-indigo-500 via-cyan-400 to-emerald-400 text-slate-950 flex items-center justify-center aura-orb-glow hover:scale-105 transition cursor-pointer"
+        >
+          <Mic className="w-6 h-6" />
+        </button>
+      )}
 
       {/* Voice Modal */}
       {open && (
@@ -221,7 +232,7 @@ export function VoiceSummonOrb({ profileId, onDataMutated, onGoToSettings }: Voi
                 </div>
               </div>
               <button
-                onClick={() => setOpen(false)}
+                onClick={() => onOpenChange(false)}
                 className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -255,7 +266,7 @@ export function VoiceSummonOrb({ profileId, onDataMutated, onGoToSettings }: Voi
                 {noApiKey && (
                   <button
                     onClick={() => {
-                      setOpen(false);
+                      onOpenChange(false);
                       onGoToSettings();
                     }}
                     className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-medium cursor-pointer"

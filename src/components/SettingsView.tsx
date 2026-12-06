@@ -25,12 +25,28 @@ interface SettingsViewProps {
   onUpdated: () => void;
 }
 
+const DEFAULT_CHAT_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+];
+
+const DEFAULT_LIVE_MODELS = [
+  'gemini-3.1-flash-live-preview',
+  'gemini-4-live',
+  'gemini-3.8-live',
+];
+
 export function SettingsView({ profileId, settings, onUpdated }: SettingsViewProps) {
   const [geminiKey, setGeminiKey] = useState('');
-  const [chatModel, setChatModel] = useState(settings?.chatModel || 'gemini-2.5-flash');
+  const [chatModel, setChatModel] = useState(settings?.chatModel || 'gemini-3.5-flash-lite');
   const [liveModel, setLiveModel] = useState(
-    settings?.liveModel || 'gemini-2.5-flash-native-audio-preview-12-2025'
+    settings?.liveModel || 'gemini-3.1-flash-live-preview'
   );
+  const [availableChatModels, setAvailableChatModels] = useState<string[]>(DEFAULT_CHAT_MODELS);
+  const [availableLiveModels, setAvailableLiveModels] = useState<string[]>(DEFAULT_LIVE_MODELS);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [voiceName, setVoiceName] = useState(settings?.voiceName || 'Aoede');
   const [shieldEnabled, setShieldEnabled] = useState(settings?.privacyShieldEnabled ?? true);
   const [terms, setTerms] = useState<string[]>(settings?.customConfidentialTerms || []);
@@ -103,6 +119,30 @@ export function SettingsView({ profileId, settings, onUpdated }: SettingsViewPro
       setStatusMsg(err instanceof Error ? err.message : 'Falha ao testar Gemini.');
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function discoverModels() {
+    setLoadingModels(true);
+    setStatusMsg(null);
+    try {
+      const res = await apiFetch<{
+        chatModels: string[];
+        liveModels: string[];
+        fromApi: boolean;
+        warning?: string;
+      }>('/settings/models');
+      setAvailableChatModels(res.chatModels);
+      setAvailableLiveModels(res.liveModels);
+      if (res.fromApi) {
+        setStatusMsg(`Modelos carregados da sua conta: ${res.chatModels.length} de texto e ${res.liveModels.length} de voz ao vivo.`);
+      } else {
+        setStatusMsg(res.warning ? `Usando lista padrão (${res.warning})` : 'Usando lista padrão de modelos 2026.');
+      }
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Falha ao listar modelos.');
+    } finally {
+      setLoadingModels(false);
     }
   }
 
@@ -189,24 +229,43 @@ export function SettingsView({ profileId, settings, onUpdated }: SettingsViewPro
             </div>
 
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Modelo Principal (Chat & Reuniões)</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-slate-300">Modelo Principal (Chat & Reuniões)</label>
+                <button
+                  type="button"
+                  onClick={discoverModels}
+                  disabled={loadingModels}
+                  className="text-[11px] text-cyan-400 hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  {loadingModels ? 'Buscando...' : 'Buscar modelos da conta'}
+                </button>
+              </div>
               <select
                 value={chatModel}
                 onChange={(e) => setChatModel(e.target.value)}
                 className="w-full bg-[#090B10] border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Rápido & Inteligente)</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro (Raciocínio Profundo)</option>
+                {[...new Set([chatModel, ...availableChatModels])].filter(Boolean).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
               <label className="block text-xs text-slate-300 mb-1">Modelo de Voz ao Vivo (Live API)</label>
               <input
+                list="aura-live-models"
                 value={liveModel}
                 onChange={(e) => setLiveModel(e.target.value)}
                 className="w-full bg-[#090B10] border border-white/10 rounded-xl px-3 py-2 text-xs text-white"
               />
+              <datalist id="aura-live-models">
+                {availableLiveModels.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
             </div>
 
             <div>

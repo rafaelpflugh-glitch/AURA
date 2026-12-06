@@ -165,6 +165,16 @@ export class VaultDatabase {
       const SQL = await this.getSql();
       this.db = new SQL.Database(new Uint8Array(plainDb));
       this.createSchema(); // ensures migrations if any new table was added
+
+      // Silent one-time migration from deprecated 2.5 defaults to active 3.5/4 models
+      const currentChatModel = this.getSetting('chat_model', '');
+      if (currentChatModel === 'gemini-2.5-flash' || currentChatModel === 'gemini-2.5-pro') {
+        this.setSetting('chat_model', 'gemini-3.5-flash-lite');
+      }
+      const currentLiveModel = this.getSetting('live_model', '');
+      if (currentLiveModel === 'gemini-2.5-flash-native-audio-preview-12-2025') {
+        this.setSetting('live_model', 'gemini-3.1-flash-live-preview');
+      }
     } catch {
       this.lock();
       throw new Error('Senha mestra incorreta.');
@@ -359,8 +369,8 @@ export class VaultDatabase {
     );
 
     const defaults: Record<string, string> = {
-      chat_model: 'gemini-2.5-flash',
-      live_model: 'gemini-2.5-flash-native-audio-preview-12-2025',
+      chat_model: 'gemini-3.5-flash-lite',
+      live_model: 'gemini-3.1-flash-live-preview',
       voice_name: 'Aoede',
       privacy_shield_enabled: 'true',
       custom_confidential_terms: JSON.stringify([]),
@@ -440,8 +450,8 @@ export class VaultDatabase {
 
     return {
       geminiApiKeySet: Boolean(this.getSecret('gemini_api_key')),
-      chatModel: this.getSetting('chat_model', 'gemini-2.5-flash'),
-      liveModel: this.getSetting('live_model', 'gemini-2.5-flash-native-audio-preview-12-2025'),
+      chatModel: this.getSetting('chat_model', 'gemini-3.5-flash-lite'),
+      liveModel: this.getSetting('live_model', 'gemini-3.1-flash-live-preview'),
       voiceName: this.getSetting('voice_name', 'Aoede'),
       privacyShieldEnabled: this.getSetting('privacy_shield_enabled', 'true') === 'true',
       customConfidentialTerms: Array.isArray(customTerms) ? customTerms : [],

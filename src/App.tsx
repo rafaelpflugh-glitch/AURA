@@ -19,6 +19,7 @@ export default function App() {
   const [profileId, setProfileId] = useState<ProfileId>('work');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   const checkVaultStatus = useCallback(async () => {
     try {
@@ -96,6 +97,7 @@ export default function App() {
         onProfileChange={setProfileId}
         privacyShieldEnabled={settings?.privacyShieldEnabled ?? true}
         onLockVault={handleLockVault}
+        onOpenVoice={() => setVoiceOpen(true)}
       />
 
       <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-7xl w-full mx-auto overflow-y-auto">
@@ -110,8 +112,9 @@ export default function App() {
         {activeTab === 'chat' && (
           <ChatView
             profileId={profileId}
-            defaultModel={settings?.chatModel || 'gemini-2.5-flash'}
+            defaultModel={settings?.chatModel || 'gemini-3.5-flash-lite'}
             onDataMutated={refreshData}
+            onOpenVoice={() => setVoiceOpen(true)}
           />
         )}
         {activeTab === 'meetings' && (
@@ -138,6 +141,9 @@ export default function App() {
 
       <VoiceSummonOrb
         profileId={profileId}
+        open={voiceOpen}
+        onOpenChange={setVoiceOpen}
+        hideFloatingButton={activeTab === 'chat'}
         onDataMutated={refreshData}
         onGoToSettings={() => setActiveTab('settings')}
       />

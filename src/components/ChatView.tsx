@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Send, Sparkles, Trash2, CheckCircle2, Cpu } from 'lucide-react';
+import { Send, Sparkles, Trash2, CheckCircle2, Cpu, Mic } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import type { ChatMessage, ProfileId } from '../types';
 
@@ -7,7 +7,15 @@ interface ChatViewProps {
   profileId: ProfileId;
   defaultModel: string;
   onDataMutated: () => void;
+  onOpenVoice: () => void;
 }
+
+const CHAT_MODEL_OPTIONS = [
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Rápido)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Agente)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Avançado)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Raciocínio)' },
+];
 
 const QUICK_PROMPTS = [
   'Organize minha agenda de hoje e sugira blocos de foco',
@@ -16,16 +24,16 @@ const QUICK_PROMPTS = [
   'Anote minhas ideias de projeto e transforme em tarefas',
 ];
 
-export function ChatView({ profileId, defaultModel, onDataMutated }: ChatViewProps) {
+export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }: ChatViewProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
-  const [model, setModel] = useState(defaultModel || 'gemini-2.5-flash');
+  const [model, setModel] = useState(defaultModel || 'gemini-3.5-flash-lite');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setModel(defaultModel || 'gemini-2.5-flash');
+    setModel(defaultModel || 'gemini-3.5-flash-lite');
   }, [defaultModel]);
 
   async function loadHistory() {
@@ -107,8 +115,16 @@ export function ChatView({ profileId, defaultModel, onDataMutated }: ChatViewPro
               onChange={(e) => setModel(e.target.value)}
               className="bg-transparent text-slate-200 focus:outline-none text-xs"
             >
-              <option value="gemini-2.5-flash" className="bg-[#111622]">Gemini 2.5 Flash (Rápido)</option>
-              <option value="gemini-2.5-pro" className="bg-[#111622]">Gemini 2.5 Pro (Estratégico)</option>
+              {CHAT_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#111622]">
+                  {opt.label}
+                </option>
+              ))}
+              {!CHAT_MODEL_OPTIONS.some((o) => o.id === model) && (
+                <option value={model} className="bg-[#111622]">
+                  {model}
+                </option>
+              )}
             </select>
           </div>
           <button
@@ -200,6 +216,14 @@ export function ChatView({ profileId, defaultModel, onDataMutated }: ChatViewPro
           placeholder="Escreva o que precisa planejar, agendar ou anotar..."
           className="flex-1 bg-[#090B10] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
         />
+        <button
+          type="button"
+          onClick={onOpenVoice}
+          title="Falar com AURA (Alt+A)"
+          className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-cyan-300 flex items-center justify-center cursor-pointer"
+        >
+          <Mic className="w-4 h-4" />
+        </button>
         <button
           type="submit"
           disabled={loading || !input.trim()}

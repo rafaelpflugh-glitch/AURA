@@ -136,7 +136,7 @@ export function attachLiveRelay(opts: {
         try {
           sendJson(ws, { type: 'status', state: 'connecting' });
           liveSession = await ai.live.connect({
-            model: settings.liveModel || 'gemini-2.5-flash-native-audio-preview-12-2025',
+            model: settings.liveModel || 'gemini-3.1-flash-live-preview',
             config: {
               responseModalities: [Modality.AUDIO],
               systemInstruction,
