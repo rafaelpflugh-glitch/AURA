@@ -1,0 +1,137 @@
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {
+  deriveMasterKey,
+  deriveSubkey,
+  encryptBuffer,
+  decryptBuffer,
+} from './crypto.js';
+import { PrivacyShield } from './privacyShield.js';
+import { VaultDatabase } from '../db/vaultDb.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aura-vault-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('AES-256-GCM Crypto Layer', () => {
+  it('encrypts, decrypts, and rejects tampered payloads', () => {
+    const salt = crypto.randomBytes(16);
+    const master = deriveMasterKey('SenhaForte!2026', salt);
+    const subkey = deriveSubkey(master, 'test-subkey');
+
+    const secret = Buffer.from('Dados ultra confidenciais da reuniao Q4', 'utf8');
+    const packed = encryptBuffer(secret, subkey);
+    assert.equal(packed.subarray(0, 4).toString('ascii'), 'AURA');
+
+    const decrypted = decryptBuffer(packed, subkey);
+    assert.deepEqual(decrypted, secret);
+
+    // Tamper last byte
+    const tampered = Buffer.from(packed);
+    tampered[tampered.length - 1] ^= 0xff;
+    assert.throws(() => decryptBuffer(tampered, subkey));
+  });
+});
+
+describe('PrivacyShield Redaction & Unmasking', () => {
+  it('masks CPF, CNPJ, email, phone, API keys, and custom terms then restores locally', () => {
+    const shield = new PrivacyShield(true, ['Projeto Fênix', 'Acme Corp']);
+    const original =
+      'Enviar proposta do Projeto Fênix para Acme Corp, contato joao.silva@empresa.com.br, CPF 123.456.789-00, tel (11) 98765-4321, chave AIzaSyDummyKey1234567890ABCD.';
+
+    const { redacted, map, count } = shield.redact(original);
+    assert.ok(count >= 5);
+    assert.ok(!redacted.includes('Projeto Fênix'));
+    assert.ok(!redacted.includes('Acme Corp'));
+    assert.ok(!redacted.includes('joao.silva@empresa.com.br'));
+    assert.ok(!redacted.includes('123.456.789-00'));
+    assert.ok(!redacted.includes('AIzaSyDummyKey1234567890ABCD'));
+
+    const restored = shield.unmask(redacted, map);
+    assert.equal(restored, original);
+  });
+});
+
+describe('VaultDatabase Encryption, Local-Only Filtering & Calendar Logic', () => {
+  it('persists encrypted vault on disk without leaking plaintext secrets', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+
+    const secretMarker = 'SEGREDO_CORPORATIVO_NAO_VAZAR_12345';
+    const fakeGeminiKey = 'AIzaSyTestSecretKey9876543210XYZ';
+
+    await vault.setup('Mestra#2026', fakeGeminiKey);
+    vault.createNote({
+      profileId: 'work',
+      title: 'Nota Secreta',
+      content: secretMarker,
+      confidentiality: 'local_only',
+    });
+    vault.createNote({
+      profileId: 'work',
+      title: 'Nota Pública Trabalho',
+      content: 'Pauta da sprint',
+      confidentiality: 'normal',
+    });
+
+    // Ensure local_only is hidden from cloud AI queries
+    const cloudVisibleNotes = vault.listNotes({ profileId: 'work', excludeLocalOnly: true });
+    assert.equal(cloudVisibleNotes.length, 1);
+    assert.equal(cloudVisibleNotes[0].title, 'Nota Pública Trabalho');
+
+    // Lock and verify encrypted file on disk does NOT contain plaintext
+    vault.lock();
+    assert.equal(vault.isUnlocked(), false);
+
+    const rawVaultBytes = fs.readFileSync(path.join(dir, 'aura.vault.enc'));
+    assert.equal(rawVaultBytes.includes(Buffer.from(secretMarker, 'utf8')), false);
+    assert.equal(rawVaultBytes.includes(Buffer.from(fakeGeminiKey, 'utf8')), false);
+
+    // Wrong passphrase must fail
+    await assert.rejects(() => vault.unlock('SenhaErrada'));
+
+    // Correct passphrase restores everything
+    await vault.unlock('Mestra#2026');
+    assert.equal(vault.getSecret('gemini_api_key'), fakeGeminiKey);
+    const allNotes = vault.listNotes({ profileId: 'work', excludeLocalOnly: false });
+    assert.equal(allNotes.length, 2);
+    vault.lock();
+  });
+
+  it('detects overlapping events and computes free slots', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+    await vault.setup('Mestra#2026');
+
+    const date = '2026-12-10';
+    vault.createEvent({
+      profileId: 'work',
+      title: 'Daily',
+      startAt: `${date}T10:00:00`,
+      endAt: `${date}T11:00:00`,
+    });
+
+    const conflicts = vault.findOverlappingEvents('work', `${date}T10:30:00`, `${date}T11:30:00`);
+    assert.equal(conflicts.length, 1);
+    assert.equal(conflicts[0].title, 'Daily');
+
+    const slots = vault.findFreeSlots('work', date, 60, 9, 13);
+    assert.equal(slots.length, 2); // 09-10 and 11-13
+    vault.lock();
+  });
+});

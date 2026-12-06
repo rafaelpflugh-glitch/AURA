@@ -1,0 +1,161 @@
+export type ProfileId = 'personal' | 'work';
+
+export type ConfidentialityLevel = 'normal' | 'restricted' | 'local_only';
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export interface Profile {
+  id: ProfileId;
+  name: string;
+  description: string;
+  defaultConfidentiality: ConfidentialityLevel;
+}
+
+export interface CalendarEvent {
+  id: string;
+  profileId: ProfileId;
+  title: string;
+  description: string;
+  startAt: string; // ISO string
+  endAt: string;   // ISO string
+  location: string;
+  attendees: string[];
+  source: 'local' | 'google';
+  externalId: string | null;
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskItem {
+  id: string;
+  profileId: ProfileId;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueAt: string | null;
+  estimatedMinutes: number;
+  tags: string[];
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NoteItem {
+  id: string;
+  profileId: ProfileId;
+  title: string;
+  content: string;
+  tags: string[];
+  pinned: boolean;
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TranscriptSegment {
+  id: string;
+  timestamp: string;
+  speaker: string;
+  text: string;
+}
+
+export interface CopilotSuggestion {
+  id: string;
+  createdAt: string;
+  category: 'question' | 'insight' | 'alert' | 'suggested_reply';
+  text: string;
+}
+
+export interface DetectedAction {
+  id: string;
+  type: 'event' | 'task' | 'note';
+  title: string;
+  details: string;
+  dueAt: string | null;
+  applied: boolean;
+}
+
+export type MeetingAudioSource = 'mic' | 'room_mic' | 'meeting_pc';
+
+export interface MeetingRecord {
+  id: string;
+  profileId: ProfileId;
+  title: string;
+  status: 'recording' | 'completed';
+  audioSource: MeetingAudioSource;
+  startedAt: string;
+  endedAt: string | null;
+  transcript: TranscriptSegment[];
+  suggestions: CopilotSuggestion[];
+  detectedActions: DetectedAction[];
+  executiveSummary: string;
+  decisions: string[];
+  hasAudio: boolean;
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  profileId: ProfileId;
+  category: string;
+  content: string;
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  actionsTaken: Array<{ tool: string; summary: string }>;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  profileId: ProfileId;
+  action: string;
+  model: string;
+  redactedCount: number;
+  details: string;
+  createdAt: string;
+}
+
+export interface ProfileConnectorConfig {
+  enabled: boolean;
+  calendarRead: boolean;
+  calendarWrite: boolean;
+  gmailRead: boolean;
+  gmailDraft: boolean;
+}
+
+export interface GoogleTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiryDate: number; // epoch ms
+  scope: string;
+  email?: string;
+}
+
+export interface AppSettings {
+  geminiApiKeySet: boolean;
+  chatModel: string;
+  liveModel: string;
+  voiceName: string;
+  privacyShieldEnabled: boolean;
+  customConfidentialTerms: string[];
+  autoLockMinutes: number;
+  workHoursStart: number;
+  workHoursEnd: number;
+  googleClientIdSet: boolean;
+  googleClientSecretSet: boolean;
+  googleConnected: boolean;
+  googleEmail: string | null;
+  connectors: Record<ProfileId, ProfileConnectorConfig>;
+}
