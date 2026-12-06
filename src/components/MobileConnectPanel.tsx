@@ -193,6 +193,10 @@ export function MobileConnectCard() {
                 <strong>3. Ícone na Tela Inicial:</strong> no Chrome/Safari, toque em{' '}
                 <em>Compartilhar / Menu → Adicionar à Tela Inicial</em> para usar microfone e voz como app.
               </p>
+              <p>
+                <strong>4. Se não carregar (timeout no celular):</strong> execute 1 vez o arquivo{' '}
+                <code className="px-1 py-0.5 rounded bg-white/5 text-cyan-300">Liberar Celular AURA.bat</code> na Área de Trabalho para liberar as portas 3443/3001 no Firewall do Windows.
+              </p>
             </div>
           </div>
         </div>

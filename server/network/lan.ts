@@ -18,6 +18,29 @@ const VIRTUAL_KEYWORDS = [
   'loopback',
 ];
 
+const VIRTUAL_MAC_PREFIXES = [
+  '0a:00:27:', // VirtualBox Host-Only
+  '00:50:56:', // VMware
+  '00:0c:29:', // VMware
+  '00:15:5d:', // Hyper-V / WSL
+  '02:42:', // Docker bridge
+];
+
+export function isVirtualInterface(name: string, ip: string, mac?: string): boolean {
+  const lowerName = (name || '').toLowerCase();
+  if (VIRTUAL_KEYWORDS.some((kw) => lowerName.includes(kw))) {
+    return true;
+  }
+  const lowerMac = (mac || '').toLowerCase();
+  if (lowerMac && VIRTUAL_MAC_PREFIXES.some((prefix) => lowerMac.startsWith(prefix))) {
+    return true;
+  }
+  if (ip.startsWith('192.168.56.') || ip.startsWith('192.168.99.') || ip.startsWith('169.254.')) {
+    return true;
+  }
+  return false;
+}
+
 function scoreCandidate(c: LanCandidate): number {
   let score = 0;
   if (!c.isVirtual) score += 1000;
@@ -43,15 +66,13 @@ export function getPrioritizedLanInterfaces(): LanCandidate[] {
   const list: LanCandidate[] = [];
 
   for (const name of Object.keys(interfaces)) {
-    const lowerName = name.toLowerCase();
-    const isVirtual = VIRTUAL_KEYWORDS.some((kw) => lowerName.includes(kw));
     for (const iface of interfaces[name] || []) {
       if (iface.family === 'IPv4' && !iface.internal && !seenIps.has(iface.address)) {
         seenIps.add(iface.address);
         list.push({
           interfaceName: name,
           ip: iface.address,
-          isVirtual,
+          isVirtual: isVirtualInterface(name, iface.address, iface.mac),
         });
       }
     }

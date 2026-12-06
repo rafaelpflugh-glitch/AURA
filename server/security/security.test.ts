@@ -15,7 +15,7 @@ import { VaultDatabase } from '../db/vaultDb.js';
 import { buildAttachmentParts } from '../studio/studio.js';
 import { clearDigitalProductsDemo, DEMO_PREFIX, loadDigitalProductsDemo } from '../studio/demoSeed.js';
 import { reprocessMeeting, safeParseJson, transcribeFullMeetingAudio } from '../meeting/copilot.js';
-import { getPrioritizedLanInterfaces } from '../network/lan.js';
+import { getPrioritizedLanInterfaces, isVirtualInterface } from '../network/lan.js';
 import QRCode from 'qrcode';
 
 const tempDirs: string[] = [];
@@ -410,6 +410,12 @@ describe('Post-Meeting Vault & Privacy', () => {
 });
 
 describe('Mobile Connect & Offline QR Code', () => {
+  it('detects VirtualBox/virtual LAN adapters accurately', () => {
+    assert.equal(isVirtualInterface('Ethernet 2', '192.168.56.1', '0a:00:27:00:00:09'), true);
+    assert.equal(isVirtualInterface('vEthernet (WSL)', '172.24.10.1', '00:15:5d:12:34:56'), true);
+    assert.equal(isVirtualInterface('Ethernet', '192.168.100.41', 'f4:b5:20:66:80:77'), false);
+  });
+
   it('lists LAN interfaces and generates offline PNG QR code data URLs', async () => {
     const interfaces = getPrioritizedLanInterfaces();
     assert.ok(Array.isArray(interfaces));
