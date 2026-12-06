@@ -3,7 +3,7 @@ import { generateTokenHex } from './crypto.js';
 import type { VaultDatabase } from '../db/vaultDb.js';
 
 export class SessionManager {
-  private activeToken: string | null = null;
+  private activeTokens = new Set<string>();
   private lockTimer: NodeJS.Timeout | null = null;
   private readonly vault: VaultDatabase;
 
@@ -12,13 +12,14 @@ export class SessionManager {
   }
 
   issueSession(): string {
-    this.activeToken = generateTokenHex(32);
+    const token = generateTokenHex(32);
+    this.activeTokens.add(token);
     this.resetIdleTimer();
-    return this.activeToken;
+    return token;
   }
 
   revokeSession(): void {
-    this.activeToken = null;
+    this.activeTokens.clear();
     if (this.lockTimer) {
       clearTimeout(this.lockTimer);
       this.lockTimer = null;
@@ -59,10 +60,10 @@ export class SessionManager {
   }
 
   isAuthorized(token: string | null): boolean {
-    if (!this.vault.isUnlocked() || !this.activeToken || !token) {
+    if (!this.vault.isUnlocked() || this.activeTokens.size === 0 || !token) {
       return false;
     }
-    const valid = token === this.activeToken;
+    const valid = this.activeTokens.has(token);
     if (valid) {
       this.resetIdleTimer();
     }

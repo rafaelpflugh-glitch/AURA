@@ -11,6 +11,7 @@ import {
   decryptBuffer,
 } from './crypto.js';
 import { PrivacyShield } from './privacyShield.js';
+import { SessionManager } from './session.js';
 import { VaultDatabase } from '../db/vaultDb.js';
 import { buildAttachmentParts } from '../studio/studio.js';
 import { clearDigitalProductsDemo, DEMO_PREFIX, loadDigitalProductsDemo } from '../studio/demoSeed.js';
@@ -428,5 +429,46 @@ describe('Mobile Connect & Offline QR Code', () => {
     const url = interfaces[0] ? `https://${interfaces[0].ip}:3443` : 'https://localhost:3443';
     const dataUrl = await QRCode.toDataURL(url, { width: 280, margin: 2 });
     assert.ok(dataUrl.startsWith('data:image/png;base64,'));
+  });
+});
+
+describe('Multi-Device Sessions & Safe Concurrent Unlock', () => {
+  it('allows simultaneous PC + mobile sessions and prevents wrong-password lockout/corruption', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+    await vault.setup('Mestra#2026');
+    const sessions = new SessionManager(vault);
+
+    // Device 1 (PC) unlocks
+    const pcToken = sessions.issueSession();
+    assert.equal(sessions.isAuthorized(pcToken), true);
+
+    vault.createNote({ profileId: 'work', title: 'Nota ativa antes do celular' });
+
+    // Device 2 (Mobile) unlocks with valid passphrase while vault is already open
+    await vault.unlock('Mestra#2026');
+    const mobileToken = sessions.issueSession();
+
+    // Both PC and Mobile stay authorized simultaneously
+    assert.equal(sessions.isAuthorized(pcToken), true);
+    assert.equal(sessions.isAuthorized(mobileToken), true);
+    assert.notEqual(pcToken, mobileToken);
+
+    // Wrong passphrase on another device must NOT lock vault, revoke sessions, or corrupt disk
+    await assert.rejects(() => vault.unlock('SenhaErrada999'), /Senha mestra incorreta/);
+    assert.equal(vault.isUnlocked(), true);
+    assert.equal(sessions.isAuthorized(pcToken), true);
+    assert.equal(sessions.isAuthorized(mobileToken), true);
+    assert.equal(vault.listNotes({ profileId: 'work' }).length, 1);
+
+    // Explicit lock revokes all devices and persists cleanly; re-unlock restores intact data
+    sessions.revokeSession();
+    assert.equal(vault.isUnlocked(), false);
+    assert.equal(sessions.isAuthorized(pcToken), false);
+    assert.equal(sessions.isAuthorized(mobileToken), false);
+
+    await vault.unlock('Mestra#2026');
+    assert.equal(vault.listNotes({ profileId: 'work' }).length, 1);
+    vault.lock();
   });
 });

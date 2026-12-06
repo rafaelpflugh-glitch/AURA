@@ -160,17 +160,48 @@ export class VaultDatabase {
     const meta = JSON.parse(metaRaw) as VaultMeta;
     const salt = Buffer.from(meta.salt, 'base64');
 
-    this.setKeysFromPassphrase(passphrase, salt);
+    // Derive and verify candidate keys locally first so a failed unlock attempt
+    // on a second device can never corrupt or lock an already-open vault.
+    const candidateMaster = deriveMasterKey(passphrase, salt);
+    const candidateDbKey = deriveSubkey(candidateMaster, 'sqlite-vault-v1');
+    const candidateAudioKey = deriveSubkey(candidateMaster, 'audio-vault-v1');
+    const candidateSecretKey = deriveSubkey(candidateMaster, 'secrets-vault-v1');
+
+    const zeroCandidates = () => {
+      candidateMaster.fill(0);
+      candidateDbKey.fill(0);
+      candidateAudioKey.fill(0);
+      candidateSecretKey.fill(0);
+    };
 
     try {
-      const check = decryptText(meta.sentinel, this.dbKey!);
+      const check = decryptText(meta.sentinel, candidateDbKey);
       if (check !== SENTINEL_VALUE) {
         throw new Error('Invalid sentinel');
       }
+    } catch {
+      zeroCandidates();
+      throw new Error('Senha mestra incorreta.');
+    }
+
+    // If vault is already unlocked (e.g. another device is connected), keep the live DB open
+    if (this.isUnlocked()) {
+      zeroCandidates();
+      return;
+    }
+
+    try {
       const encDb = fs.readFileSync(this.vaultPath);
-      const plainDb = decryptBuffer(encDb, this.dbKey!);
+      const plainDb = decryptBuffer(encDb, candidateDbKey);
       const SQL = await this.getSql();
-      this.db = new SQL.Database(new Uint8Array(plainDb));
+      const openedDb = new SQL.Database(new Uint8Array(plainDb));
+
+      this.masterKey = candidateMaster;
+      this.dbKey = candidateDbKey;
+      this.audioKey = candidateAudioKey;
+      this.secretKey = candidateSecretKey;
+      this.db = openedDb;
+
       this.createSchema(); // ensures migrations if any new table was added
 
       // Silent one-time migration from deprecated 2.5 defaults to active 3.5/4 models
@@ -183,6 +214,7 @@ export class VaultDatabase {
         this.setSetting('live_model', 'gemini-3.1-flash-live-preview');
       }
     } catch {
+      zeroCandidates();
       this.lock();
       throw new Error('Senha mestra incorreta.');
     }

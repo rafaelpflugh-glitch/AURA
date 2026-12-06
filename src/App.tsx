@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { QrCode, Search, ShieldCheck, CheckCircle2 } from 'lucide-react';
-import { apiFetch, setOnVaultLocked } from './lib/api';
+import { apiFetch, getSessionToken, setOnVaultLocked } from './lib/api';
 import { applyUiScale, getSavedUiScale, type UiScale } from './lib/uiScale';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { SidebarNav, type NavTab } from './components/SidebarNav';
@@ -56,7 +56,11 @@ export default function App() {
 
   const checkVaultStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/vault/status', { credentials: 'include' });
+      const token = getSessionToken();
+      const res = await fetch('/api/vault/status', {
+        credentials: 'include',
+        headers: token ? { 'x-aura-token': token } : undefined,
+      });
       const status = (await res.json()) as {
         initialized: boolean;
         unlocked: boolean;
