@@ -98,6 +98,9 @@ export class PrivacyShield {
     }
 
     const walk = (node: unknown): unknown => {
+      if (node === null || node === undefined) {
+        return node;
+      }
       if (typeof node === 'string') {
         const res = this.redact(node);
         let replaced = node;
@@ -125,7 +128,7 @@ export class PrivacyShield {
       if (Array.isArray(node)) {
         return node.map(walk);
       }
-      if (typeof node === 'object') {
+      if (typeof node === 'object' && node !== null) {
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
           out[k] = walk(v);
@@ -137,5 +140,33 @@ export class PrivacyShield {
 
     const result = walk(value) as T;
     return { value: result, map, count: map.size };
+  }
+
+  unmaskValue<T>(value: T, map: Map<string, string>): T {
+    if (value === null || value === undefined || map.size === 0) {
+      return value;
+    }
+
+    const walk = (node: unknown): unknown => {
+      if (node === null || node === undefined) {
+        return node;
+      }
+      if (typeof node === 'string') {
+        return this.unmask(node, map);
+      }
+      if (Array.isArray(node)) {
+        return node.map(walk);
+      }
+      if (typeof node === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+          out[k] = walk(v);
+        }
+        return out;
+      }
+      return node;
+    };
+
+    return walk(value) as T;
   }
 }

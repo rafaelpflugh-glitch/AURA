@@ -172,9 +172,7 @@ export function attachLiveRelay(opts: {
                     for (const fc of serverMsg.toolCall.functionCalls) {
                       const fnName = fc.name ?? '';
                       const rawArgs = (fc.args ?? {}) as Record<string, unknown>;
-                      const unmaskedArgs = JSON.parse(
-                        shield.unmask(JSON.stringify(rawArgs), redactionMap)
-                      ) as Record<string, unknown>;
+                      const unmaskedArgs = shield.unmaskValue(rawArgs, redactionMap);
 
                       let result: unknown;
                       try {

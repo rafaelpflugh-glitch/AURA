@@ -65,6 +65,32 @@ describe('PrivacyShield Redaction & Unmasking', () => {
     const restored = shield.unmask(redacted, map);
     assert.equal(restored, original);
   });
+
+  it('safely redacts and unmasks nested objects containing null and undefined properties', () => {
+    const shield = new PrivacyShield(true, ['Projeto Alfa']);
+    const payload = {
+      created: {
+        title: 'Reunião Projeto Alfa com joao@empresa.com',
+        externalId: null,
+        dueAt: null,
+        notes: undefined,
+      },
+      conflictWarning: null,
+      items: [null, 'Contato CPF 123.456.789-00'],
+    };
+
+    const { value: redacted, map, count } = shield.redactValue(payload);
+    assert.equal(count, 3);
+    assert.equal(redacted.created.externalId, null);
+    assert.equal(redacted.created.dueAt, null);
+    assert.equal(redacted.conflictWarning, null);
+    assert.equal(redacted.items[0], null);
+    assert.ok(!redacted.created.title.includes('Projeto Alfa'));
+    assert.ok(!redacted.created.title.includes('joao@empresa.com'));
+
+    const restored = shield.unmaskValue(redacted, map);
+    assert.deepEqual(restored, payload);
+  });
 });
 
 describe('VaultDatabase Encryption, Local-Only Filtering & Calendar Logic', () => {

@@ -124,7 +124,7 @@ export async function runAgentChat(opts: {
         const fnName = fc.name ?? '';
         // Unmask any redacted placeholders in args before writing to local DB
         const rawArgs = (fc.args ?? {}) as Record<string, unknown>;
-        const unmaskedArgs = JSON.parse(shield.unmask(JSON.stringify(rawArgs), redactionMap)) as Record<string, unknown>;
+        const unmaskedArgs = shield.unmaskValue(rawArgs, redactionMap);
 
         let result: unknown;
         try {
