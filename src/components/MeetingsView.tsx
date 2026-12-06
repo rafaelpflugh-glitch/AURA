@@ -6,7 +6,6 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
-  CheckCircle2,
   AlertCircle,
   HelpCircle,
   MessageSquarePlus,
@@ -16,9 +15,9 @@ import {
   RefreshCw,
   Lock,
   Users,
+  ChevronDown,
 } from 'lucide-react';
 import { apiFetch, buildWsUrl } from '../lib/api';
-import { MarkdownText } from './MarkdownText';
 import {
   arrayBufferToBase64,
   createMixedAudioStream,
@@ -30,6 +29,7 @@ import {
   setSavedMicDeviceId,
   type AudioDeviceOption,
 } from '../lib/audio';
+import { MarkdownText } from './MarkdownText';
 import type { ConfidentialityLevel, MeetingAudioSource, MeetingRecord, ProfileId } from '../types';
 
 interface MeetingsViewProps {
@@ -51,6 +51,7 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
   const [confidentiality, setConfidentiality] = useState<ConfidentialityLevel>(
     profileId === 'work' ? 'restricted' : 'normal'
   );
+  const [showAudioOptions, setShowAudioOptions] = useState(false);
 
   // Live recording state
   const [recordingId, setRecordingId] = useState<string | null>(null);
@@ -70,7 +71,6 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
   const clockTimerRef = useRef<number | null>(null);
   const activeStreamRef = useRef<MediaStream | null>(null);
 
-  // Voice intervention (on-demand)
   const liveWsRef = useRef<WebSocket | null>(null);
   const liveCapRef = useRef<PcmCapture | null>(null);
   const livePlayerRef = useRef<PcmPlayer | null>(null);
@@ -91,11 +91,9 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
     const res = await apiFetch<{ meetings: MeetingRecord[] }>(`/meetings?profile=${profileId}`);
     setMeetings(res.meetings);
     if (selectId) {
-      const found = res.meetings.find((m) => m.id === selectId) || null;
-      setSelected(found);
+      setSelected(res.meetings.find((m) => m.id === selectId) || null);
     } else if (selected) {
-      const updated = res.meetings.find((m) => m.id === selected.id) || null;
-      setSelected(updated);
+      setSelected(res.meetings.find((m) => m.id === selected.id) || null);
     }
   }
 
@@ -215,7 +213,9 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
       setTestingMic(false);
       setTestLevel(0);
     }
-    const meetingTitle = title.trim() || `Reunião ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+    const meetingTitle =
+      title.trim() ||
+      `Reunião ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
 
     try {
       const { stream, cleanup } = await createMixedAudioStream(audioSource, {
@@ -302,7 +302,6 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
     stopVoiceParticipation();
     setFinalizing(true);
 
-    // Stop timers and chunk recorder first
     if (chunkTimerRef.current) window.clearInterval(chunkTimerRef.current);
     if (clockTimerRef.current) window.clearInterval(clockTimerRef.current);
     chunkTimerRef.current = null;
@@ -311,7 +310,6 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
       chunkRecorderRef.current.stop();
     }
 
-    // Stop full recorder and wait for final data flush
     await new Promise<void>((resolve) => {
       if (!fullRecorderRef.current || fullRecorderRef.current.state === 'inactive') {
         resolve();
@@ -430,174 +428,185 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
   const suggestionBadge = (cat: string) => {
     switch (cat) {
       case 'question':
-        return { label: 'Pergunta sugerida', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30', icon: HelpCircle };
+        return { label: 'Pergunta', cls: 'text-sky-300', icon: HelpCircle };
       case 'alert':
-        return { label: 'Alerta / Risco', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30', icon: AlertCircle };
+        return { label: 'Alerta', cls: 'text-rose-300', icon: AlertCircle };
       case 'suggested_reply':
-        return { label: 'Resposta sugerida', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', icon: MessageSquarePlus };
+        return { label: 'Resposta sugerida', cls: 'text-emerald-300', icon: MessageSquarePlus };
       default:
-        return { label: 'Insight', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30', icon: Sparkles };
+        return { label: 'Insight', cls: 'text-indigo-300', icon: Sparkles };
     }
   };
 
-  return (
-    <div className="space-y-5">
-      {/* Start / Live Cockpit Bar */}
-      <div className="bg-[#111622] border border-white/10 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h1 className="text-lg font-semibold text-white">Cockpit de Reuniões & Copiloto</h1>
-            <p className="text-xs text-slate-400">
-              Escuta, grava criptografado (AES-256), sugere argumentos em tempo real e gera Ata Executiva.
-            </p>
-          </div>
-          {recordingId && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-              GRAVANDO • {formatDuration(elapsedSec)}
-            </div>
-          )}
-        </div>
+  const activeDeviceLabel =
+    devices.find((d) => d.deviceId === selectedDeviceId)?.label || 'Microfone padrão';
+  const confLabel =
+    confidentiality === 'local_only' ? '100% Local' : confidentiality === 'restricted' ? 'Restrito' : 'Normal';
 
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-semibold text-white tracking-tight">Reuniões</h1>
+          <p className="text-xs text-zinc-500">
+            Copiloto silencioso, gravação criptografada e ata executiva.
+          </p>
+        </div>
+        {recordingId && (
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium self-start">
+            <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+            Gravando · {formatDuration(elapsedSec)}
+          </div>
+        )}
+      </div>
+
+      {/* Minimal Start / Live Bar */}
+      <div className="bg-[#111318] border border-white/[0.06] rounded-2xl p-4 space-y-3">
         {!recordingId ? (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <>
+            <div className="flex flex-col md:flex-row gap-2.5">
               <input
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Título da reunião (ex: Alinhamento Q4 com Diretoria)"
-                className="md:col-span-4 bg-[#090B10] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
+                placeholder="Assunto da reunião (opcional)..."
+                className="flex-1 bg-[#161922] border border-white/[0.08] rounded-xl px-3.5 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
               />
 
-              <div className="md:col-span-4 grid grid-cols-3 bg-[#090B10] border border-white/10 rounded-xl p-1 text-[11px] gap-1">
+              <div className="bg-[#161922] border border-white/[0.08] rounded-xl p-0.5 grid grid-cols-3 text-xs shrink-0">
                 <button
                   type="button"
                   onClick={() => setAudioSource('mic')}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 cursor-pointer ${
-                    audioSource === 'mic' ? 'bg-indigo-500/20 text-indigo-300 font-medium' : 'text-slate-400'
+                  className={`flex items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 cursor-pointer transition ${
+                    audioSource === 'mic' ? 'bg-white/10 text-white font-medium' : 'text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
-                  <Mic className="w-3.5 h-3.5 shrink-0" /> Celular/Mic
+                  <Mic className="w-3.5 h-3.5" /> Celular
                 </button>
                 <button
                   type="button"
                   onClick={() => setAudioSource('room_mic')}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 cursor-pointer ${
-                    audioSource === 'room_mic' ? 'bg-emerald-500/20 text-emerald-300 font-medium' : 'text-slate-400'
+                  className={`flex items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 cursor-pointer transition ${
+                    audioSource === 'room_mic' ? 'bg-white/10 text-white font-medium' : 'text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5 shrink-0" /> Mic da Sala
+                  <Users className="w-3.5 h-3.5" /> Sala
                 </button>
                 <button
                   type="button"
                   onClick={() => setAudioSource('meeting_pc')}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 cursor-pointer ${
-                    audioSource === 'meeting_pc' ? 'bg-cyan-500/20 text-cyan-300 font-medium' : 'text-slate-400'
+                  className={`flex items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 cursor-pointer transition ${
+                    audioSource === 'meeting_pc' ? 'bg-white/10 text-white font-medium' : 'text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
-                  <MonitorSpeaker className="w-3.5 h-3.5 shrink-0" /> PC + Mic
+                  <MonitorSpeaker className="w-3.5 h-3.5" /> PC + Mic
                 </button>
               </div>
 
-              <select
-                value={confidentiality}
-                onChange={(e) => setConfidentiality(e.target.value as ConfidentialityLevel)}
-                className="md:col-span-2 bg-[#090B10] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-slate-200 focus:outline-none"
-              >
-                <option value="normal">Sigilo: Normal</option>
-                <option value="restricted">Sigilo: Restrito (Redação)</option>
-                <option value="local_only">Sigilo: 100% Local</option>
-              </select>
-
               <button
                 onClick={handleStartMeeting}
-                className="md:col-span-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
+                className="py-2 px-4 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 font-medium text-xs flex items-center justify-center gap-2 transition shrink-0 cursor-pointer"
               >
-                <Mic className="w-4 h-4" />
-                Iniciar
+                <Mic className="w-3.5 h-3.5" />
+                Iniciar gravação
               </button>
             </div>
 
-            {/* Hardware Microphone Picker */}
-            <div className="flex flex-wrap items-center gap-2 bg-[#090B10] border border-white/8 rounded-xl px-3 py-2 text-xs">
-              <span className="text-slate-400 font-medium shrink-0">Dispositivo de áudio:</span>
-              <select
-                value={selectedDeviceId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setSelectedDeviceId(id);
-                  setSavedMicDeviceId(id);
-                }}
-                className="flex-1 min-w-[200px] bg-[#111622] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none"
-              >
-                <option value="">Padrão do dispositivo (Automático)</option>
-                {devices.map((d) => (
-                  <option key={d.deviceId} value={d.deviceId}>
-                    {d.label}
-                    {d.isExternalHint ? ' (Sala / Externo)' : ''}
-                  </option>
-                ))}
-              </select>
-
+            {/* Progressive Disclosure Toggle */}
+            <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
-                onClick={() => refreshAudioDevices(true)}
-                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-200 flex items-center gap-1 cursor-pointer"
+                onClick={() => setShowAudioOptions((v) => !v)}
+                className="text-[11px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5 cursor-pointer"
               >
-                <RefreshCw className="w-3 h-3" /> Detectar mics
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAudioOptions ? 'rotate-180' : ''}`} />
+                Opções de áudio e sigilo ({activeDeviceLabel} · {confLabel})
               </button>
-
-              <button
-                type="button"
-                onClick={toggleMicTest}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 cursor-pointer ${
-                  testingMic
-                    ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-slate-200'
-                }`}
-              >
-                <Volume2 className="w-3 h-3" /> {testingMic ? 'Parar teste' : 'Testar'}
-              </button>
-
-              {testingMic && (
-                <div className="w-24 h-2 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-75"
-                    style={{ width: `${Math.round(testLevel * 100)}%` }}
-                  />
-                </div>
-              )}
-
-              {audioSource === 'room_mic' && (
-                <span className="text-[11px] text-emerald-300/90 ml-auto">
-                  Modo Sala: captação ampliada para múltiplas vozes ao redor
-                </span>
-              )}
             </div>
-          </div>
+
+            {showAudioOptions && (
+              <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={selectedDeviceId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedDeviceId(id);
+                    setSavedMicDeviceId(id);
+                  }}
+                  className="flex-1 min-w-[200px] bg-[#161922] border border-white/[0.08] rounded-xl px-3 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                >
+                  <option value="">Padrão do dispositivo</option>
+                  {devices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.label}
+                      {d.isExternalHint ? ' (Sala / Externo)' : ''}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => refreshAudioDevices(true)}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#161922] hover:bg-white/[0.06] border border-white/[0.08] text-[11px] text-zinc-300 flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" /> Detectar mics
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleMicTest}
+                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center gap-1.5 cursor-pointer ${
+                    testingMic
+                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                      : 'bg-[#161922] border-white/[0.08] text-zinc-300 hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <Volume2 className="w-3 h-3" /> {testingMic ? 'Parar' : 'Testar'}
+                </button>
+
+                {testingMic && (
+                  <div className="w-20 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 transition-all duration-75"
+                      style={{ width: `${Math.round(testLevel * 100)}%` }}
+                    />
+                  </div>
+                )}
+
+                <select
+                  value={confidentiality}
+                  onChange={(e) => setConfidentiality(e.target.value as ConfidentialityLevel)}
+                  className="bg-[#161922] border border-white/[0.08] rounded-xl px-3 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                >
+                  <option value="normal">Sigilo: Normal</option>
+                  <option value="restricted">Sigilo: Restrito</option>
+                  <option value="local_only">Sigilo: 100% Local</option>
+                </select>
+              </div>
+            )}
+          </>
         ) : (
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {confidentiality !== 'local_only' && (
               <>
                 <button
                   onClick={handleAnalyzeNow}
                   disabled={analyzingChunk}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-medium flex items-center gap-1.5 hover:bg-indigo-500/30 disabled:opacity-50 cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-[#161922] border border-white/[0.08] text-zinc-200 text-xs font-medium flex items-center gap-1.5 hover:bg-white/[0.06] disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${analyzingChunk ? 'animate-spin' : ''}`} />
-                  {analyzingChunk ? 'Analisando trecho...' : 'Analisar agora'}
+                  {analyzingChunk ? 'Analisando...' : 'Analisar agora'}
                 </button>
 
                 <button
                   onClick={toggleVoiceParticipation}
                   className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
                     voiceActive
-                      ? 'bg-cyan-500 text-slate-950 border-cyan-400 font-semibold'
-                      : 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                      ? 'bg-white text-zinc-950 border-white'
+                      : 'bg-[#161922] border-white/[0.08] text-zinc-200 hover:bg-white/[0.06]'
                   }`}
                 >
-                  {voiceActive ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-                  {voiceActive ? 'AURA Falando / Ativa' : 'Participar com Voz (AURA Live)'}
+                  {voiceActive ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  {voiceActive ? 'AURA ativa por voz' : 'Participar com voz'}
                 </button>
               </>
             )}
@@ -605,136 +614,128 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
             <button
               onClick={handleStopMeeting}
               disabled={finalizing}
-              className="ml-auto px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              className="ml-auto px-4 py-2 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-xs font-medium flex items-center gap-2 disabled:opacity-50 cursor-pointer"
             >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              {finalizing ? 'Gerando Ata Executiva...' : 'Encerrar & Gerar Ata'}
+              <Square className="w-3 h-3 fill-current" />
+              {finalizing ? 'Gerando ata...' : 'Encerrar e gerar ata'}
             </button>
           </div>
         )}
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+          <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
             {error}
           </div>
         )}
       </div>
 
-      {/* Main Meeting Workspace */}
+      {/* Main Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* History List */}
-        <div className="lg:col-span-4 bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3 h-fit">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Histórico de Reuniões ({meetings.length})
-          </h2>
-          {meetings.length === 0 ? (
-            <p className="text-xs text-slate-500 py-6 text-center">Nenhuma reunião gravada ainda.</p>
-          ) : (
-            <div className="space-y-2 max-h-[540px] overflow-y-auto">
-              {meetings.map((m) => (
+        {/* History */}
+        <div className="lg:col-span-4 space-y-2">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 px-1">
+            Histórico ({meetings.length})
+          </div>
+          <div className="bg-[#111318] border border-white/[0.06] rounded-2xl divide-y divide-white/[0.05] max-h-[540px] overflow-y-auto">
+            {meetings.length === 0 ? (
+              <p className="text-xs text-zinc-500 py-8 text-center">Nenhuma reunião gravada.</p>
+            ) : (
+              meetings.map((m) => (
                 <div
                   key={m.id}
                   onClick={() => setSelected(m)}
-                  className={`p-3 rounded-xl border cursor-pointer transition ${
-                    selected?.id === m.id
-                      ? 'bg-indigo-500/15 border-indigo-400/40'
-                      : 'bg-[#090B10] border-white/8 hover:border-white/20'
+                  className={`px-4 py-3 cursor-pointer transition flex items-start justify-between gap-2 ${
+                    selected?.id === m.id ? 'bg-white/[0.07]' : 'hover:bg-white/[0.03]'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-white truncate">{m.title}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {new Date(m.startedAt).toLocaleString('pt-BR', {
-                          day: '2-digit',
-                          month: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                        {' • '}
-                        {m.status === 'recording' ? 'Ao vivo' : 'Concluída'}
-                      </div>
+                  <div className="min-w-0">
+                    <div className="text-sm text-zinc-100 truncate">{m.title}</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      {new Date(m.startedAt).toLocaleString('pt-BR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      {' · '}
+                      {m.status === 'recording' ? 'Ao vivo' : 'Concluída'}
                     </div>
-                    {m.id !== recordingId && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteMeeting(m.id);
-                        }}
-                        className="text-slate-500 hover:text-rose-400 p-1"
-                        title="Excluir reunião"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
+                  {m.id !== recordingId && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteMeeting(m.id);
+                      }}
+                      className="text-zinc-600 hover:text-rose-400 p-1 cursor-pointer"
+                      title="Excluir"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
+              ))
+            )}
+          </div>
         </div>
 
-        {/* Selected Meeting Detail / Live Copilot Panels */}
+        {/* Selected Detail */}
         <div className="lg:col-span-8 space-y-4">
           {!selected ? (
-            <div className="bg-[#111622] border border-white/8 rounded-2xl p-10 text-center text-xs text-slate-500">
-              Inicie uma nova reunião acima ou selecione uma reunião do histórico para ver transcrição, sugestões do copiloto e ata.
+            <div className="bg-[#111318] border border-white/[0.06] rounded-2xl p-12 text-center text-xs text-zinc-500">
+              Inicie uma gravação ou selecione uma reunião ao lado.
             </div>
           ) : (
             <>
-              {/* Title + Audio Replay */}
-              <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-[#111318] border border-white/[0.06] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-base font-semibold text-white">{selected.title}</h2>
+                    <h2 className="text-sm font-semibold text-white">{selected.title}</h2>
                     {selected.confidentiality === 'local_only' && (
-                      <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                        <Lock className="w-3 h-3" /> Local-Only
+                      <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-400">
+                        <Lock className="w-2.5 h-2.5" /> Local
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Fonte:{' '}
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     {selected.audioSource === 'room_mic'
                       ? 'Microfone da Sala'
                       : selected.audioSource === 'meeting_pc'
-                        ? 'Sistema PC + Mic'
-                        : 'Microfone Pessoal / Celular'}{' '}
-                    • {selected.transcript.length} falas • {selected.suggestions.length} sugestões
+                        ? 'PC + Mic'
+                        : 'Celular / Mic'}{' '}
+                    · {selected.transcript.length} falas · {selected.suggestions.length} sugestões
                   </p>
                 </div>
 
                 {selected.hasAudio && (
-                  <audio controls src={`/api/meetings/${selected.id}/audio`} className="h-9 max-w-xs" />
+                  <audio controls src={`/api/meetings/${selected.id}/audio`} className="h-8 max-w-xs" />
                 )}
               </div>
 
-              {/* Manual context input during live meeting */}
               {selected.id === recordingId && selected.confidentiality !== 'local_only' && (
                 <div className="flex gap-2">
                   <input
                     value={manualNote}
                     onChange={(e) => setManualNote(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSendManualContext()}
-                    placeholder="Sussurre contexto para o copiloto (ex: 'O orçamento máximo é R$ 50 mil')..."
-                    className="flex-1 bg-[#111622] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500/50"
+                    placeholder="Enviar contexto discreto ao copiloto..."
+                    className="flex-1 bg-[#111318] border border-white/[0.08] rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
                   />
                   <button
                     onClick={handleSendManualContext}
                     disabled={analyzingChunk || !manualNote.trim()}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-500 text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-white text-zinc-950 text-xs font-medium disabled:opacity-40 cursor-pointer"
                   >
-                    Enviar ao Copiloto
+                    Enviar
                   </button>
                 </div>
               )}
 
-              {/* Executive Summary (Ata) */}
               {selected.executiveSummary && (
-                <div className="bg-[#111622] border border-indigo-400/25 rounded-2xl p-5 space-y-3">
+                <div className="bg-[#111318] border border-white/[0.08] rounded-2xl p-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-cyan-400" /> Ata Executiva
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5" /> Ata Executiva
                     </h3>
                     <button
                       onClick={() => {
@@ -742,36 +743,35 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
                         setCopiedAta(true);
                         setTimeout(() => setCopiedAta(false), 2000);
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[#161922] hover:bg-white/[0.08] text-xs text-zinc-300 flex items-center gap-1 cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" /> {copiedAta ? 'Copiada!' : 'Copiar Ata'}
+                      <Copy className="w-3 h-3" /> {copiedAta ? 'Copiada' : 'Copiar'}
                     </button>
                   </div>
-                  <div className="text-xs text-slate-200 bg-[#090B10] p-4 rounded-xl border border-white/8">
+                  <div className="text-xs text-zinc-200">
                     <MarkdownText content={selected.executiveSummary} />
                   </div>
                 </div>
               )}
 
-              {/* Split Panels: Suggestions & Detected Actions */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" /> Sugestões do Copiloto
+                <div className="bg-[#111318] border border-white/[0.06] rounded-2xl p-4 space-y-3">
+                  <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                    Sugestões do Copiloto
                   </h3>
                   {selected.suggestions.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4">Aguardando falas para gerar sugestões estratégicas...</p>
+                    <p className="text-xs text-zinc-500 py-4">Aguardando falas...</p>
                   ) : (
-                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto">
                       {[...selected.suggestions].reverse().map((s) => {
                         const badge = suggestionBadge(s.category);
                         const Icon = badge.icon;
                         return (
-                          <div key={s.id} className="p-3 rounded-xl bg-[#090B10] border border-white/8 space-y-1.5">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${badge.cls}`}>
+                          <div key={s.id} className="p-3 rounded-xl bg-[#161922] space-y-1">
+                            <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${badge.cls}`}>
                               <Icon className="w-3 h-3" /> {badge.label}
                             </span>
-                            <p className="text-xs text-slate-200 leading-relaxed">{s.text}</p>
+                            <p className="text-xs text-zinc-200 leading-relaxed">{s.text}</p>
                           </div>
                         );
                       })}
@@ -779,41 +779,33 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
                   )}
                 </div>
 
-                <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> Ações Detectadas
+                <div className="bg-[#111318] border border-white/[0.06] rounded-2xl p-4 space-y-3">
+                  <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                    Ações Detectadas
                   </h3>
                   {selected.detectedActions.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4">Nenhuma tarefa ou evento detectado ainda.</p>
+                    <p className="text-xs text-zinc-500 py-4">Nenhuma ação detectada ainda.</p>
                   ) : (
-                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto">
                       {selected.detectedActions.map((a) => (
-                        <div key={a.id} className="p-3 rounded-xl bg-[#090B10] border border-white/8 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-[10px] uppercase font-semibold text-indigo-300">
-                                {a.type === 'event' ? 'Agenda' : a.type === 'note' ? 'Nota' : 'Tarefa'}
-                              </span>
-                              <div className="text-xs font-medium text-white">{a.title}</div>
-                              {a.details && <p className="text-[11px] text-slate-400 mt-0.5">{a.details}</p>}
-                            </div>
+                        <div key={a.id} className="p-3 rounded-xl bg-[#161922] space-y-2">
+                          <div>
+                            <span className="text-[10px] uppercase font-medium text-zinc-500">
+                              {a.type === 'event' ? 'Agenda' : a.type === 'note' ? 'Nota' : 'Tarefa'}
+                            </span>
+                            <div className="text-xs font-medium text-zinc-100">{a.title}</div>
+                            {a.details && <p className="text-[11px] text-zinc-400 mt-0.5">{a.details}</p>}
                           </div>
                           <button
                             disabled={a.applied}
                             onClick={() => handleApplyAction(selected.id, a.id)}
                             className={`w-full py-1.5 rounded-lg text-[11px] font-medium transition ${
                               a.applied
-                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 cursor-pointer'
+                                ? 'bg-emerald-500/10 text-emerald-300'
+                                : 'bg-white/[0.08] hover:bg-white/[0.14] text-white cursor-pointer'
                             }`}
                           >
-                            {a.applied
-                              ? '✓ Aplicado ao Cofre'
-                              : a.type === 'event'
-                                ? '+ Criar na Agenda'
-                                : a.type === 'note'
-                                  ? '+ Salvar em Notas'
-                                  : '+ Criar Tarefa'}
+                            {a.applied ? '✓ Aplicado' : '+ Adicionar'}
                           </button>
                         </div>
                       ))}
@@ -822,26 +814,25 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
                 </div>
               </div>
 
-              {/* Transcript */}
-              <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Transcrição ao Vivo
+              <div className="bg-[#111318] border border-white/[0.06] rounded-2xl p-4 space-y-3">
+                <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Transcrição
                 </h3>
                 {selected.transcript.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4">
+                  <p className="text-xs text-zinc-500 py-3">
                     {selected.confidentiality === 'local_only'
-                      ? 'Modo 100% Local ativo — o áudio está sendo gravado criptografado sem transcrição na nuvem.'
-                      : 'Aguardando segmentos de transcrição...'}
+                      ? 'Modo 100% Local — áudio gravado criptografado sem envio à nuvem.'
+                      : 'Aguardando falas...'}
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
                     {selected.transcript.map((seg) => (
                       <div key={seg.id} className="text-xs leading-relaxed">
-                        <span className="text-slate-500 mr-2">
+                        <span className="text-zinc-600 mr-2 font-mono text-[11px]">
                           {new Date(seg.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                         </span>
-                        <span className="text-cyan-400 font-semibold mr-1.5">{seg.speaker}:</span>
-                        <span className="text-slate-200">{seg.text}</span>
+                        <span className="text-zinc-400 font-medium mr-1.5">{seg.speaker}:</span>
+                        <span className="text-zinc-200">{seg.text}</span>
                       </div>
                     ))}
                   </div>
