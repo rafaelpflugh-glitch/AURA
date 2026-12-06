@@ -76,6 +76,51 @@ export interface DetectedAction {
   details: string;
   dueAt: string | null;
   applied: boolean;
+  owner?: string;
+  priority?: 'high' | 'medium' | 'low';
+}
+
+export interface MeetingTopic {
+  id: string;
+  title: string;
+  summary: string;
+  keyPoints: string[];
+}
+
+export interface MeetingResolution {
+  id: string;
+  title: string;
+  rationale: string;
+  owner: string;
+  deadline: string | null;
+  status: 'approved' | 'pending' | 'revisit';
+}
+
+export interface MeetingIdea {
+  id: string;
+  title: string;
+  description: string;
+  author: string;
+  impact: 'high' | 'medium' | 'low';
+  promotedTo?: 'task' | 'note' | 'brainstorm';
+}
+
+export interface MeetingRisk {
+  id: string;
+  description: string;
+  severity: 'high' | 'medium' | 'low';
+  mitigation: string;
+}
+
+export interface MeetingPostData {
+  participants: string[];
+  topics: MeetingTopic[];
+  resolutions: MeetingResolution[];
+  ideas: MeetingIdea[];
+  risks: MeetingRisk[];
+  cleanedTranscriptCount: number;
+  lastProcessedAt: string | null;
+  processingMode: 'live_chunks' | 'full_audio_high_precision' | 'imported_audio' | 'manual_treated';
 }
 
 export type MeetingAudioSource = 'mic' | 'room_mic' | 'meeting_pc';
@@ -94,6 +139,8 @@ export interface MeetingRecord {
   executiveSummary: string;
   decisions: string[];
   hasAudio: boolean;
+  audioMime: string;
+  postData: MeetingPostData;
   confidentiality: ConfidentialityLevel;
   createdAt: string;
   updatedAt: string;

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
@@ -6,13 +7,20 @@ import type { VaultDatabase } from '../db/vaultDb.js';
 import type { SessionManager } from '../security/session.js';
 import type { GoogleConnector } from '../connectors/googleConnector.js';
 import { organizeDayWithAi, runAgentChat } from '../agent/orchestrator.js';
-import { analyzeMeetingChunk, finalizeMeeting } from '../meeting/copilot.js';
+import { analyzeMeetingChunk, finalizeMeeting, reprocessMeeting } from '../meeting/copilot.js';
 import {
   expandBrainstormBoard,
   generateBrainstormBoard,
   generateVisualDashboard,
 } from '../studio/studio.js';
-import type { ConfidentialityLevel, ProfileId, TaskPriority, TaskStatus } from '../types.js';
+import type {
+  ConfidentialityLevel,
+  DetectedAction,
+  MeetingRecord,
+  ProfileId,
+  TaskPriority,
+  TaskStatus,
+} from '../types.js';
 
 function parseProfile(raw: unknown): ProfileId {
   return raw === 'personal' ? 'personal' : 'work';
@@ -21,6 +29,45 @@ function parseProfile(raw: unknown): ProfileId {
 function sendError(res: Response, status: number, err: unknown): void {
   const message = err instanceof Error ? err.message : String(err);
   res.status(status).json({ error: message });
+}
+
+function applyDetectedActionToVault(
+  vault: VaultDatabase,
+  meeting: MeetingRecord,
+  action: DetectedAction
+): unknown {
+  const originSuffix = `(Origem: reunião "${meeting.title}"${action.owner ? ` • Resp.: ${action.owner}` : ''})`;
+  if (action.type === 'event') {
+    const start =
+      action.dueAt && !Number.isNaN(Date.parse(action.dueAt))
+        ? new Date(action.dueAt)
+        : new Date(Date.now() + 24 * 3600_000);
+    const end = new Date(start.getTime() + 60 * 60_000);
+    return vault.createEvent({
+      profileId: meeting.profileId,
+      title: action.title,
+      description: `${action.details}\n${originSuffix}`,
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+      confidentiality: meeting.confidentiality,
+    });
+  }
+  if (action.type === 'note') {
+    return vault.createNote({
+      profileId: meeting.profileId,
+      title: action.title,
+      content: `${action.details}\n\n— Reunião: ${meeting.title}${action.owner ? ` (${action.owner})` : ''}`,
+      confidentiality: meeting.confidentiality,
+    });
+  }
+  return vault.createTask({
+    profileId: meeting.profileId,
+    title: action.title,
+    description: `${action.details}\n${originSuffix}`,
+    dueAt: action.dueAt,
+    priority: action.priority ?? 'high',
+    confidentiality: meeting.confidentiality,
+  });
 }
 
 export function createApiRouter(opts: {
@@ -504,6 +551,62 @@ export function createApiRouter(opts: {
     }
   });
 
+  router.post('/meetings/import-audio', async (req, res) => {
+    try {
+      const schema = z.object({
+        profileId: z.enum(['personal', 'work']),
+        title: z.string().min(1),
+        audioBase64: z.string().min(1),
+        mimeType: z.string().optional(),
+        audioSource: z.enum(['mic', 'room_mic', 'meeting_pc']).optional(),
+        confidentiality: z.enum(['normal', 'restricted', 'local_only']).optional(),
+        customFocus: z.string().optional(),
+      });
+      const body = schema.parse(req.body);
+      const buffer = Buffer.from(body.audioBase64, 'base64');
+      if (buffer.byteLength === 0) {
+        res.status(400).json({ error: 'Arquivo de áudio inválido ou vazio.' });
+        return;
+      }
+
+      const meeting = vault.createMeeting({
+        profileId: body.profileId,
+        title: body.title.trim(),
+        audioSource: body.audioSource ?? 'mic',
+        confidentiality: body.confidentiality ?? 'restricted',
+      });
+      const mime = body.mimeType || 'audio/webm';
+      vault.saveEncryptedAudio(meeting.id, buffer, mime);
+      vault.updateMeeting(meeting.id, {
+        postData: {
+          ...meeting.postData,
+          processingMode: 'imported_audio',
+        },
+      });
+
+      if (meeting.confidentiality === 'local_only') {
+        const localUpdated = vault.updateMeeting(meeting.id, {
+          status: 'completed',
+          endedAt: new Date().toISOString(),
+          executiveSummary:
+            'Áudio importado e criptografado em modo Local-Only (sem processamento na nuvem).',
+        });
+        res.status(201).json({ meeting: localUpdated });
+        return;
+      }
+
+      const processed = await reprocessMeeting({
+        vault,
+        meetingId: meeting.id,
+        useFullAudio: true,
+        customFocus: body.customFocus,
+      });
+      res.status(201).json({ meeting: processed });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
   router.get('/meetings/:id', (req, res) => {
     const meeting = vault.getMeetingById(String(req.params.id));
     if (!meeting) {
@@ -538,6 +641,7 @@ export function createApiRouter(opts: {
     try {
       const schema = z.object({
         audioBase64: z.string().min(1),
+        mimeType: z.string().optional(),
       });
       const body = schema.parse(req.body);
       const meetingId = String(req.params.id);
@@ -547,7 +651,7 @@ export function createApiRouter(opts: {
         return;
       }
       const buffer = Buffer.from(body.audioBase64, 'base64');
-      vault.saveEncryptedAudio(meetingId, buffer);
+      vault.saveEncryptedAudio(meetingId, buffer, body.mimeType || 'audio/webm');
       res.json({ ok: true, sizeBytes: buffer.length });
     } catch (err) {
       sendError(res, 400, err);
@@ -555,12 +659,14 @@ export function createApiRouter(opts: {
   });
 
   router.get('/meetings/:id/audio', (req, res) => {
-    const audio = vault.readEncryptedAudio(String(req.params.id));
+    const meetingId = String(req.params.id);
+    const audio = vault.readEncryptedAudio(meetingId);
     if (!audio) {
       res.status(404).json({ error: 'Áudio gravado não encontrado.' });
       return;
     }
-    res.setHeader('Content-Type', 'audio/webm');
+    const meeting = vault.getMeetingById(meetingId);
+    res.setHeader('Content-Type', meeting?.audioMime || 'audio/webm');
     res.send(audio);
   });
 
@@ -571,6 +677,174 @@ export function createApiRouter(opts: {
         meetingId: String(req.params.id),
       });
       res.json({ meeting });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.post('/meetings/:id/reprocess', async (req, res) => {
+    try {
+      const schema = z.object({
+        useFullAudio: z.boolean().optional(),
+        customFocus: z.string().optional(),
+      });
+      const body = schema.parse(req.body ?? {});
+      const meeting = await reprocessMeeting({
+        vault,
+        meetingId: String(req.params.id),
+        useFullAudio: body.useFullAudio ?? true,
+        customFocus: body.customFocus,
+      });
+      res.json({ meeting });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.put('/meetings/:id/treat', (req, res) => {
+    try {
+      const schema = z.object({
+        title: z.string().min(1).optional(),
+        executiveSummary: z.string().optional(),
+        transcript: z
+          .array(
+            z.object({
+              id: z.string(),
+              timestamp: z.string(),
+              speaker: z.string(),
+              text: z.string(),
+            })
+          )
+          .optional(),
+        detectedActions: z
+          .array(
+            z.object({
+              id: z.string(),
+              type: z.enum(['event', 'task', 'note']),
+              title: z.string(),
+              details: z.string(),
+              dueAt: z.string().nullable(),
+              applied: z.boolean(),
+              owner: z.string().optional(),
+              priority: z.enum(['high', 'medium', 'low']).optional(),
+            })
+          )
+          .optional(),
+        postData: z
+          .object({
+            participants: z.array(z.string()),
+            topics: z.array(
+              z.object({
+                id: z.string(),
+                title: z.string(),
+                summary: z.string(),
+                keyPoints: z.array(z.string()),
+              })
+            ),
+            resolutions: z.array(
+              z.object({
+                id: z.string(),
+                title: z.string(),
+                rationale: z.string(),
+                owner: z.string(),
+                deadline: z.string().nullable(),
+                status: z.enum(['approved', 'pending', 'revisit']),
+              })
+            ),
+            ideas: z.array(
+              z.object({
+                id: z.string(),
+                title: z.string(),
+                description: z.string(),
+                author: z.string(),
+                impact: z.enum(['high', 'medium', 'low']),
+                promotedTo: z.enum(['task', 'note', 'brainstorm']).optional(),
+              })
+            ),
+            risks: z.array(
+              z.object({
+                id: z.string(),
+                description: z.string(),
+                severity: z.enum(['high', 'medium', 'low']),
+                mitigation: z.string(),
+              })
+            ),
+            cleanedTranscriptCount: z.number(),
+            lastProcessedAt: z.string().nullable(),
+            processingMode: z.enum([
+              'live_chunks',
+              'full_audio_high_precision',
+              'imported_audio',
+              'manual_treated',
+            ]),
+          })
+          .optional(),
+        speakerRenames: z.record(z.string(), z.string()).optional(),
+      });
+
+      const body = schema.parse(req.body);
+      const meeting = vault.getMeetingById(String(req.params.id));
+      if (!meeting) {
+        res.status(404).json({ error: 'Reunião não encontrada.' });
+        return;
+      }
+
+      const renames = body.speakerRenames ?? {};
+      const mapSpeaker = (name: string) => {
+        const trimmed = name.trim();
+        const next = renames[trimmed];
+        return next && next.trim() ? next.trim() : name;
+      };
+
+      const nextTranscript = (body.transcript ?? meeting.transcript).map((seg) => ({
+        ...seg,
+        speaker: mapSpeaker(seg.speaker),
+      }));
+
+      const nextActions = (body.detectedActions ?? meeting.detectedActions).map((act) => ({
+        ...act,
+        owner: act.owner ? mapSpeaker(act.owner) : act.owner,
+      }));
+
+      const basePost = body.postData ?? meeting.postData;
+      const nextParticipants = Array.from(
+        new Set([
+          ...basePost.participants.map(mapSpeaker).filter(Boolean),
+          ...nextTranscript.map((s) => s.speaker).filter(Boolean),
+        ])
+      );
+      const nextResolutions = basePost.resolutions.map((r) => ({
+        ...r,
+        owner: mapSpeaker(r.owner),
+      }));
+      const nextIdeas = basePost.ideas.map((i) => ({
+        ...i,
+        author: mapSpeaker(i.author),
+      }));
+
+      const nextPostData = {
+        ...basePost,
+        participants: nextParticipants,
+        resolutions: nextResolutions,
+        ideas: nextIdeas,
+        cleanedTranscriptCount: nextTranscript.length,
+        lastProcessedAt: new Date().toISOString(),
+        processingMode: 'manual_treated' as const,
+      };
+
+      const nextDecisions = nextResolutions.map((r) =>
+        r.owner && r.owner !== 'A definir' ? `${r.title} (Resp.: ${r.owner})` : r.title
+      );
+
+      const updated = vault.updateMeeting(meeting.id, {
+        title: body.title ?? meeting.title,
+        executiveSummary: body.executiveSummary ?? meeting.executiveSummary,
+        transcript: nextTranscript,
+        detectedActions: nextActions,
+        postData: nextPostData,
+        decisions: nextDecisions.length > 0 ? nextDecisions : meeting.decisions,
+      });
+      res.json({ meeting: updated });
     } catch (err) {
       sendError(res, 400, err);
     }
@@ -591,42 +865,96 @@ export function createApiRouter(opts: {
         return;
       }
 
-      let created: unknown = null;
-      if (action.type === 'event') {
-        const start = action.dueAt && !Number.isNaN(Date.parse(action.dueAt))
-          ? new Date(action.dueAt)
-          : new Date(Date.now() + 24 * 3600_000);
-        const end = new Date(start.getTime() + 60 * 60_000);
-        created = vault.createEvent({
-          profileId: meeting.profileId,
-          title: action.title,
-          description: `${action.details}\n(Origem: reunião "${meeting.title}")`,
-          startAt: start.toISOString(),
-          endAt: end.toISOString(),
-          confidentiality: meeting.confidentiality,
-        });
-      } else if (action.type === 'note') {
-        created = vault.createNote({
-          profileId: meeting.profileId,
-          title: action.title,
-          content: `${action.details}\n\n— Reunião: ${meeting.title}`,
-          confidentiality: meeting.confidentiality,
-        });
-      } else {
-        created = vault.createTask({
-          profileId: meeting.profileId,
-          title: action.title,
-          description: `${action.details}\n(Origem: reunião "${meeting.title}")`,
-          dueAt: action.dueAt,
-          priority: 'high',
-          confidentiality: meeting.confidentiality,
-        });
-      }
-
+      const created = applyDetectedActionToVault(vault, meeting, action);
       const updatedActions = meeting.detectedActions.map((a) =>
         a.id === actionId ? { ...a, applied: true } : a
       );
       const updatedMeeting = vault.updateMeeting(meeting.id, { detectedActions: updatedActions });
+      res.json({ meeting: updatedMeeting, created });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.post('/meetings/:id/apply-all-actions', (req, res) => {
+    try {
+      const meeting = vault.getMeetingById(String(req.params.id));
+      if (!meeting) {
+        res.status(404).json({ error: 'Reunião não encontrada.' });
+        return;
+      }
+      const pending = meeting.detectedActions.filter((a) => !a.applied);
+      const createdItems = pending.map((action) => applyDetectedActionToVault(vault, meeting, action));
+      const updatedActions = meeting.detectedActions.map((a) => ({ ...a, applied: true }));
+      const updatedMeeting = vault.updateMeeting(meeting.id, { detectedActions: updatedActions });
+      res.json({ meeting: updatedMeeting, createdCount: createdItems.length });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.post('/meetings/:id/promote-idea', (req, res) => {
+    try {
+      const schema = z.object({
+        ideaId: z.string().min(1),
+        target: z.enum(['task', 'note']),
+      });
+      const { ideaId, target } = schema.parse(req.body);
+      const meeting = vault.getMeetingById(String(req.params.id));
+      if (!meeting) {
+        res.status(404).json({ error: 'Reunião não encontrada.' });
+        return;
+      }
+      const idea = meeting.postData.ideas.find((i) => i.id === ideaId);
+      if (!idea) {
+        res.status(404).json({ error: 'Ideia não encontrada.' });
+        return;
+      }
+
+      const priority: TaskPriority = idea.impact === 'high' ? 'high' : idea.impact === 'low' ? 'low' : 'medium';
+      const created =
+        target === 'note'
+          ? vault.createNote({
+              profileId: meeting.profileId,
+              title: `Ideia: ${idea.title}`,
+              content: `${idea.description}\n\nAutor: ${idea.author} • Impacto: ${idea.impact}\n— Reunião: ${meeting.title}`,
+              tags: ['ideia', 'pos-reuniao'],
+              confidentiality: meeting.confidentiality,
+            })
+          : vault.createTask({
+              profileId: meeting.profileId,
+              title: idea.title,
+              description: `${idea.description}\n(Ideia de ${idea.author} na reunião "${meeting.title}")`,
+              priority,
+              confidentiality: meeting.confidentiality,
+            });
+
+      const updatedPostData = {
+        ...meeting.postData,
+        ideas: meeting.postData.ideas.map((i) =>
+          i.id === ideaId ? { ...i, promotedTo: target } : i
+        ),
+        lastProcessedAt: new Date().toISOString(),
+      };
+      const updatedMeeting = vault.updateMeeting(meeting.id, {
+        postData: updatedPostData,
+        detectedActions:
+          target === 'task'
+            ? [
+                ...meeting.detectedActions,
+                {
+                  id: `act_${crypto.randomUUID().slice(0, 8)}`,
+                  type: 'task',
+                  title: idea.title,
+                  details: idea.description,
+                  dueAt: null,
+                  applied: true,
+                  owner: idea.author,
+                  priority,
+                },
+              ]
+            : meeting.detectedActions,
+      });
       res.json({ meeting: updatedMeeting, created });
     } catch (err) {
       sendError(res, 400, err);

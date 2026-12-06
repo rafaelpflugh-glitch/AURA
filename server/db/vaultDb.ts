@@ -22,6 +22,7 @@ import type {
   DashboardWidget,
   GoogleTokens,
   GroundingSource,
+  MeetingPostData,
   MeetingRecord,
   MemoryItem,
   NoteItem,
@@ -318,6 +319,8 @@ export class VaultDatabase {
         executive_summary TEXT NOT NULL DEFAULT '',
         decisions_json TEXT NOT NULL DEFAULT '[]',
         has_audio INTEGER NOT NULL DEFAULT 0,
+        audio_mime TEXT NOT NULL DEFAULT 'audio/webm',
+        post_data_json TEXT NOT NULL DEFAULT '{}',
         confidentiality TEXT NOT NULL DEFAULT 'restricted',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -386,6 +389,16 @@ export class VaultDatabase {
     `);
     try {
       db.exec(`ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'`);
+    } catch {
+      // column already exists
+    }
+    try {
+      db.exec(`ALTER TABLE meetings ADD COLUMN audio_mime TEXT NOT NULL DEFAULT 'audio/webm'`);
+    } catch {
+      // column already exists
+    }
+    try {
+      db.exec(`ALTER TABLE meetings ADD COLUMN post_data_json TEXT NOT NULL DEFAULT '{}'`);
     } catch {
       // column already exists
     }
@@ -1031,7 +1044,28 @@ export class VaultDatabase {
   }
 
   // ---- Meetings & Encrypted Audio ----
+  private normalizePostData(raw: unknown): MeetingPostData {
+    const parsed = raw && typeof raw === 'object' ? (raw as Partial<MeetingPostData>) : {};
+    return {
+      participants: Array.isArray(parsed.participants) ? parsed.participants : [],
+      topics: Array.isArray(parsed.topics) ? parsed.topics : [],
+      resolutions: Array.isArray(parsed.resolutions) ? parsed.resolutions : [],
+      ideas: Array.isArray(parsed.ideas) ? parsed.ideas : [],
+      risks: Array.isArray(parsed.risks) ? parsed.risks : [],
+      cleanedTranscriptCount:
+        typeof parsed.cleanedTranscriptCount === 'number' ? parsed.cleanedTranscriptCount : 0,
+      lastProcessedAt: typeof parsed.lastProcessedAt === 'string' ? parsed.lastProcessedAt : null,
+      processingMode: parsed.processingMode ?? 'live_chunks',
+    };
+  }
+
   private mapMeeting(row: Record<string, unknown>): MeetingRecord {
+    let rawPostData: unknown = {};
+    try {
+      rawPostData = JSON.parse(String(row.post_data_json || '{}'));
+    } catch {
+      rawPostData = {};
+    }
     return {
       id: String(row.id),
       profileId: row.profile_id as ProfileId,
@@ -1046,6 +1080,8 @@ export class VaultDatabase {
       executiveSummary: String(row.executive_summary ?? ''),
       decisions: JSON.parse(String(row.decisions_json || '[]')),
       hasAudio: Boolean(row.has_audio),
+      audioMime: String(row.audio_mime || 'audio/webm'),
+      postData: this.normalizePostData(rawPostData),
       confidentiality: (row.confidentiality as ConfidentialityLevel) ?? 'restricted',
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -1107,6 +1143,8 @@ export class VaultDatabase {
       executiveSummary: string;
       decisions: string[];
       hasAudio: boolean;
+      audioMime: string;
+      postData: MeetingPostData;
       confidentiality: ConfidentialityLevel;
     }>
   ): MeetingRecord | null {
@@ -1117,7 +1155,7 @@ export class VaultDatabase {
       `UPDATE meetings SET
         title = ?, status = ?, ended_at = ?, transcript_json = ?, suggestions_json = ?,
         detected_actions_json = ?, executive_summary = ?, decisions_json = ?,
-        has_audio = ?, confidentiality = ?, updated_at = ?
+        has_audio = ?, audio_mime = ?, post_data_json = ?, confidentiality = ?, updated_at = ?
        WHERE id = ?`,
       [
         patch.title ?? existing.title,
@@ -1129,6 +1167,8 @@ export class VaultDatabase {
         patch.executiveSummary ?? existing.executiveSummary,
         JSON.stringify(patch.decisions ?? existing.decisions),
         patch.hasAudio !== undefined ? (patch.hasAudio ? 1 : 0) : existing.hasAudio ? 1 : 0,
+        patch.audioMime ?? existing.audioMime,
+        JSON.stringify(patch.postData ? this.normalizePostData(patch.postData) : existing.postData),
         patch.confidentiality ?? existing.confidentiality,
         now,
         id,
@@ -1148,7 +1188,7 @@ export class VaultDatabase {
     return true;
   }
 
-  saveEncryptedAudio(meetingId: string, audioBuffer: Buffer): void {
+  saveEncryptedAudio(meetingId: string, audioBuffer: Buffer, mimeType = 'audio/webm'): void {
     this.assertOpen();
     fs.mkdirSync(this.audioDir, { recursive: true });
     const encrypted = encryptBuffer(audioBuffer, this.audioKey!);
@@ -1156,7 +1196,7 @@ export class VaultDatabase {
     const tmp = `${target}.tmp`;
     fs.writeFileSync(tmp, encrypted);
     fs.renameSync(tmp, target);
-    this.updateMeeting(meetingId, { hasAudio: true });
+    this.updateMeeting(meetingId, { hasAudio: true, audioMime: mimeType || 'audio/webm' });
   }
 
   readEncryptedAudio(meetingId: string): Buffer | null {

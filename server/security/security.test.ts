@@ -13,6 +13,7 @@ import {
 import { PrivacyShield } from './privacyShield.js';
 import { VaultDatabase } from '../db/vaultDb.js';
 import { buildAttachmentParts } from '../studio/studio.js';
+import { reprocessMeeting, transcribeFullMeetingAudio } from '../meeting/copilot.js';
 
 const tempDirs: string[] = [];
 
@@ -247,5 +248,113 @@ describe('Studio Attachment Processing', () => {
     assert.ok(!csvPartText.includes('123.456.789-00'));
     assert.ok(!csvPartText.includes('Projeto Secreto'));
     assert.equal((parts[1] as { inlineData: { mimeType: string } }).inlineData.mimeType, 'application/pdf');
+  });
+});
+
+describe('Post-Meeting Vault & Privacy', () => {
+  it('persists structured postData and audioMime encrypted across vault lock/unlock', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+    await vault.setup('Mestra#2026');
+
+    const mtg = vault.createMeeting({
+      profileId: 'work',
+      title: 'Comitê Q1',
+      audioSource: 'room_mic',
+      confidentiality: 'restricted',
+    });
+
+    vault.saveEncryptedAudio(mtg.id, Buffer.from('FAKE_MP3_HEADER_DATA'), 'audio/mpeg');
+    const updated = vault.updateMeeting(mtg.id, {
+      status: 'completed',
+      executiveSummary: '## Resumo Executivo\nAprovação do orçamento Q1.',
+      postData: {
+        participants: ['Rafael', 'Marina'],
+        topics: [{ id: 't1', title: 'Orçamento Q1', summary: 'Escopo fechado', keyPoints: ['Capex R$ 50k'] }],
+        resolutions: [
+          {
+            id: 'r1',
+            title: 'Aprovar fase 1 do projeto',
+            rationale: 'ROI validado em 6 meses',
+            owner: 'Marina',
+            deadline: '2026-12-20',
+            status: 'approved',
+          },
+        ],
+        ideas: [
+          {
+            id: 'i1',
+            title: 'Automatizar envio da ata',
+            description: 'Gerar resumo semanal automático',
+            author: 'Rafael',
+            impact: 'high',
+          },
+        ],
+        risks: [
+          {
+            id: 'rk1',
+            description: 'Atraso de fornecedor',
+            severity: 'medium',
+            mitigation: 'Homologar fornecedor reserva',
+          },
+        ],
+        cleanedTranscriptCount: 12,
+        lastProcessedAt: '2026-12-06T22:00:00.000Z',
+        processingMode: 'full_audio_high_precision',
+      },
+    });
+
+    assert.ok(updated);
+    assert.equal(updated.audioMime, 'audio/mpeg');
+    assert.equal(updated.postData.resolutions.length, 1);
+    assert.equal(updated.postData.ideas[0].impact, 'high');
+
+    vault.lock();
+    const rawEnc = fs.readFileSync(path.join(dir, 'aura.vault.enc'));
+    assert.equal(rawEnc.includes(Buffer.from('ROI validado em 6 meses', 'utf8')), false);
+
+    await vault.unlock('Mestra#2026');
+    const restored = vault.getMeetingById(mtg.id)!;
+    assert.equal(restored.audioMime, 'audio/mpeg');
+    assert.equal(restored.postData.processingMode, 'full_audio_high_precision');
+    assert.equal(restored.postData.participants.length, 2);
+    assert.equal(restored.postData.resolutions[0].owner, 'Marina');
+    assert.equal(restored.postData.risks[0].severity, 'medium');
+    assert.equal(vault.readEncryptedAudio(mtg.id)?.toString('utf8'), 'FAKE_MP3_HEADER_DATA');
+    vault.lock();
+  });
+
+  it('blocks cloud transcription and reprocessing for local_only meetings', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+    await vault.setup('Mestra#2026');
+    vault.setSecret('gemini_api_key', 'AIzaFakeKey1234567890');
+
+    const mtg = vault.createMeeting({
+      profileId: 'work',
+      title: 'Reunião Ultrassecreta',
+      confidentiality: 'local_only',
+    });
+
+    await assert.rejects(
+      () =>
+        transcribeFullMeetingAudio({
+          vault,
+          meetingId: mtg.id,
+          audioBuffer: Buffer.from('audio-bytes'),
+          mimeType: 'audio/webm',
+        }),
+      /Local-Only/i
+    );
+
+    await assert.rejects(
+      () =>
+        reprocessMeeting({
+          vault,
+          meetingId: mtg.id,
+        }),
+      /Local-Only/i
+    );
+    vault.lock();
   });
 });

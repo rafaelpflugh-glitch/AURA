@@ -21,6 +21,16 @@ import {
   BarChart3,
   Lightbulb,
   ChevronDown,
+  Upload,
+  Filter,
+  Search,
+  Edit3,
+  Save,
+  Plus,
+  ShieldAlert,
+  CheckCheck,
+  ListChecks,
+  X,
 } from 'lucide-react';
 import { apiFetch, buildWsUrl } from '../lib/api';
 import { downloadTextFile } from '../lib/files';
@@ -36,7 +46,15 @@ import {
   setSavedMicDeviceId,
   type AudioDeviceOption,
 } from '../lib/audio';
-import type { ConfidentialityLevel, MeetingAudioSource, MeetingRecord, ProfileId } from '../types';
+import type {
+  ConfidentialityLevel,
+  MeetingAudioSource,
+  MeetingPostData,
+  MeetingRecord,
+  MeetingResolution,
+  ProfileId,
+  TranscriptSegment,
+} from '../types';
 
 interface MeetingsViewProps {
   profileId: ProfileId;
@@ -71,6 +89,27 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
   const [copiedAta, setCopiedAta] = useState(false);
   const [studioBusy, setStudioBusy] = useState<'dashboard' | 'brainstorm' | null>(null);
 
+  // Post-meeting workbench state
+  const [postTab, setPostTab] = useState<'ata' | 'resolutions' | 'ideas' | 'actions' | 'transcript'>('ata');
+  const [importingAudio, setImportingAudio] = useState(false);
+  const [reprocessing, setReprocessing] = useState(false);
+  const [showReprocessFocus, setShowReprocessFocus] = useState(false);
+  const [reprocessFocus, setReprocessFocus] = useState('');
+  const [editingAta, setEditingAta] = useState(false);
+  const [ataDraft, setAtaDraft] = useState('');
+  const [resolutionFilter, setResolutionFilter] = useState<'all' | 'approved' | 'pending' | 'revisit'>('all');
+  const [ideaImpactFilter, setIdeaImpactFilter] = useState<'all' | 'high' | 'medium' | 'low'>('all');
+  const [actionTypeFilter, setActionTypeFilter] = useState<'all' | 'task' | 'event' | 'note'>('all');
+  const [actionStatusFilter, setActionStatusFilter] = useState<'all' | 'pending' | 'applied'>('all');
+  const [transcriptSearch, setTranscriptSearch] = useState('');
+  const [speakerFilter, setSpeakerFilter] = useState<string>('all');
+  const [speakerRenames, setSpeakerRenames] = useState<Record<string, string>>({});
+  const [addingResolution, setAddingResolution] = useState(false);
+  const [newResolutionTitle, setNewResolutionTitle] = useState('');
+  const [newResolutionOwner, setNewResolutionOwner] = useState('');
+  const [treatmentBusy, setTreatmentBusy] = useState(false);
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const fullRecorderRef = useRef<MediaRecorder | null>(null);
   const chunkRecorderRef = useRef<MediaRecorder | null>(null);
@@ -336,11 +375,12 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
 
     try {
       if (fullChunksRef.current.length > 0) {
-        const fullBlob = new Blob(fullChunksRef.current, { type: 'audio/webm' });
+        const recMime = fullRecorderRef.current?.mimeType || 'audio/webm';
+        const fullBlob = new Blob(fullChunksRef.current, { type: recMime });
         const b64 = arrayBufferToBase64(await fullBlob.arrayBuffer());
         await apiFetch(`/meetings/${id}/audio`, {
           method: 'POST',
-          body: JSON.stringify({ audioBase64: b64 }),
+          body: JSON.stringify({ audioBase64: b64, mimeType: recMime }),
         });
       }
 
@@ -348,6 +388,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
         method: 'POST',
       });
       setSelected(fin.meeting);
+      setPostTab('ata');
       setMeetings((prev) => prev.map((m) => (m.id === fin.meeting.id ? fin.meeting : m)));
       onDataMutated();
     } catch (err) {
@@ -466,30 +507,235 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
     }
   }
 
+  function updateSelectedAndList(updated: MeetingRecord) {
+    setSelected(updated);
+    setMeetings((prev) => {
+      const exists = prev.some((m) => m.id === updated.id);
+      return exists ? prev.map((m) => (m.id === updated.id ? updated : m)) : [updated, ...prev];
+    });
+  }
+
+  async function handleImportAudio(file: File | undefined) {
+    if (!file) return;
+    if (file.size > 19 * 1024 * 1024) {
+      setError('O arquivo excede 19 MB (limite para processamento integral direto de áudio).');
+      return;
+    }
+    setError(null);
+    setImportingAudio(true);
+    try {
+      const b64 = arrayBufferToBase64(await file.arrayBuffer());
+      const derivedTitle = title.trim() || file.name.replace(/\.[^.]+$/, '') || 'Reunião Importada';
+      const res = await apiFetch<{ meeting: MeetingRecord }>('/meetings/import-audio', {
+        method: 'POST',
+        body: JSON.stringify({
+          profileId,
+          title: derivedTitle,
+          audioBase64: b64,
+          mimeType: file.type || 'audio/mp3',
+          audioSource,
+          confidentiality,
+        }),
+      });
+      updateSelectedAndList(res.meeting);
+      setTitle('');
+      setPostTab('ata');
+      setSpeakerFilter('all');
+      setEditingAta(false);
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao importar e transcrever áudio.');
+    } finally {
+      setImportingAudio(false);
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
+  }
+
+  async function handleReprocessMeeting() {
+    if (!selected || reprocessing) return;
+    setError(null);
+    setReprocessing(true);
+    try {
+      const res = await apiFetch<{ meeting: MeetingRecord }>(`/meetings/${selected.id}/reprocess`, {
+        method: 'POST',
+        body: JSON.stringify({
+          useFullAudio: selected.hasAudio,
+          customFocus: reprocessFocus.trim() || undefined,
+        }),
+      });
+      updateSelectedAndList(res.meeting);
+      setShowReprocessFocus(false);
+      setReprocessFocus('');
+      setEditingAta(false);
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao reprocessar reunião.');
+    } finally {
+      setReprocessing(false);
+    }
+  }
+
+  async function saveTreatment(patch: {
+    title?: string;
+    executiveSummary?: string;
+    transcript?: TranscriptSegment[];
+    postData?: MeetingPostData;
+    speakerRenames?: Record<string, string>;
+  }) {
+    if (!selected) return;
+    setTreatmentBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{ meeting: MeetingRecord }>(`/meetings/${selected.id}/treat`, {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+      updateSelectedAndList(res.meeting);
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao salvar tratamento da reunião.');
+    } finally {
+      setTreatmentBusy(false);
+    }
+  }
+
+  async function handleSaveAta() {
+    await saveTreatment({ executiveSummary: ataDraft });
+    setEditingAta(false);
+  }
+
+  async function handleRenameSpeakers() {
+    const clean: Record<string, string> = {};
+    for (const [oldName, newName] of Object.entries(speakerRenames)) {
+      const trimmed = newName.trim();
+      if (trimmed && trimmed !== oldName) {
+        clean[oldName] = trimmed;
+      }
+    }
+    if (Object.keys(clean).length === 0) return;
+    await saveTreatment({ speakerRenames: clean });
+    setSpeakerRenames({});
+    setSpeakerFilter('all');
+  }
+
+  async function handleDeleteSegment(segId: string) {
+    if (!selected) return;
+    const nextTranscript = selected.transcript.filter((s) => s.id !== segId);
+    await saveTreatment({ transcript: nextTranscript });
+  }
+
+  async function handleUpdateResolutionStatus(resId: string, status: MeetingResolution['status']) {
+    if (!selected) return;
+    const nextRes = selected.postData.resolutions.map((r) => (r.id === resId ? { ...r, status } : r));
+    await saveTreatment({ postData: { ...selected.postData, resolutions: nextRes } });
+  }
+
+  async function handleAddResolution() {
+    if (!selected || !newResolutionTitle.trim()) return;
+    const newItem: MeetingResolution = {
+      id: `res_${Date.now().toString(36)}`,
+      title: newResolutionTitle.trim(),
+      rationale: 'Registrada manualmente no tratamento pós-reunião.',
+      owner: newResolutionOwner.trim() || 'A definir',
+      deadline: null,
+      status: 'approved',
+    };
+    await saveTreatment({
+      postData: {
+        ...selected.postData,
+        resolutions: [...selected.postData.resolutions, newItem],
+      },
+    });
+    setNewResolutionTitle('');
+    setNewResolutionOwner('');
+    setAddingResolution(false);
+  }
+
+  async function handlePromoteIdea(ideaId: string, target: 'task' | 'note') {
+    if (!selected) return;
+    setError(null);
+    try {
+      const res = await apiFetch<{ meeting: MeetingRecord }>(`/meetings/${selected.id}/promote-idea`, {
+        method: 'POST',
+        body: JSON.stringify({ ideaId, target }),
+      });
+      updateSelectedAndList(res.meeting);
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao converter ideia.');
+    }
+  }
+
+  async function handleApplyAllActions() {
+    if (!selected) return;
+    setError(null);
+    try {
+      const res = await apiFetch<{ meeting: MeetingRecord }>(`/meetings/${selected.id}/apply-all-actions`, {
+        method: 'POST',
+      });
+      updateSelectedAndList(res.meeting);
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao aplicar ações no cofre.');
+    }
+  }
+
   function exportMeetingPdf(m: MeetingRecord) {
-    const win = window.open('', '_blank', 'width=900,height=720');
+    const win = window.open('', '_blank', 'width=940,height=760');
     if (!win) return;
     const esc = (s: string) =>
       s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const decisionsHtml = m.decisions.length
-      ? `<h2>Decisões Aprovadas</h2><ul>${m.decisions.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`
+    const participantsHtml = m.postData.participants.length
+      ? `<p class="meta"><strong>Participantes:</strong> ${m.postData.participants.map(esc).join(', ')}</p>`
+      : '';
+    const resolutionsHtml = m.postData.resolutions.length
+      ? `<h2>Resoluções & Decisões (${m.postData.resolutions.length})</h2><ul>${m.postData.resolutions
+          .map(
+            (r) =>
+              `<li><strong>[${esc(r.status.toUpperCase())}]</strong> ${esc(r.title)} <em>(Resp.: ${esc(r.owner)}${r.deadline ? ` • Prazo: ${esc(r.deadline)}` : ''})</em><br/><span style="color:#475569">${esc(r.rationale)}</span></li>`
+          )
+          .join('')}</ul>`
+      : m.decisions.length
+        ? `<h2>Decisões Aprovadas</h2><ul>${m.decisions.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`
+        : '';
+    const topicsHtml = m.postData.topics.length
+      ? `<h2>Pautas Discutidas</h2><ul>${m.postData.topics
+          .map((t) => `<li><strong>${esc(t.title)}</strong>: ${esc(t.summary)}</li>`)
+          .join('')}</ul>`
+      : '';
+    const ideasHtml = m.postData.ideas.length
+      ? `<h2>Ideias & Oportunidades</h2><ul>${m.postData.ideas
+          .map((i) => `<li><strong>[${esc(i.impact.toUpperCase())}]</strong> ${esc(i.title)} (${esc(i.author)}): ${esc(i.description)}</li>`)
+          .join('')}</ul>`
+      : '';
+    const risksHtml = m.postData.risks.length
+      ? `<h2>Riscos & Mitigação</h2><ul>${m.postData.risks
+          .map((r) => `<li><strong>[${esc(r.severity.toUpperCase())}]</strong> ${esc(r.description)} — <em>Mitigação: ${esc(r.mitigation)}</em></li>`)
+          .join('')}</ul>`
       : '';
     const actionsHtml = m.detectedActions.length
       ? `<h2>Ações & Responsabilidades</h2><ul>${m.detectedActions
-          .map((a) => `<li><strong>[${esc(a.type)}]</strong> ${esc(a.title)} — ${esc(a.details)}</li>`)
+          .map(
+            (a) =>
+              `<li><strong>[${esc(a.type)}]</strong> ${esc(a.title)}${a.owner ? ` (${esc(a.owner)})` : ''} — ${esc(a.details)}</li>`
+          )
           .join('')}</ul>`
       : '';
     win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(m.title)}</title>
       <style>body{font-family:Inter,system-ui,sans-serif;padding:36px;color:#0f172a;line-height:1.55}
-      h1{margin:0 0 4px;font-size:22px} .meta{color:#64748b;font-size:12px;margin-bottom:20px}
+      h1{margin:0 0 4px;font-size:22px} .meta{color:#64748b;font-size:12px;margin-bottom:10px}
       h2{font-size:15px;margin-top:20px;border-bottom:1px solid #e2e8f0;padding-bottom:4px}
       pre{white-space:pre-wrap;font-family:inherit;font-size:13px;background:#f8fafc;padding:14px;border-radius:8px;border:1px solid #e2e8f0}
-      ul{font-size:13px;padding-left:20px} @media print{body{padding:16px}}</style></head><body>
+      ul{font-size:13px;padding-left:20px} li{margin-bottom:6px} @media print{body{padding:16px}}</style></head><body>
       <h1>${esc(m.title)}</h1>
       <div class="meta">Ata gerada pela AURA · ${new Date(m.startedAt).toLocaleString('pt-BR')}</div>
-      ${decisionsHtml}
+      ${participantsHtml}
+      ${resolutionsHtml}
+      ${topicsHtml}
+      ${ideasHtml}
+      ${risksHtml}
       ${actionsHtml}
-      <h2>Ata Executiva</h2>
+      <h2>Ata Executiva Completa</h2>
       <pre>${esc(m.executiveSummary || 'Sem resumo executivo.')}</pre>
       <script>window.onload=()=>window.print();</script></body></html>`);
     win.document.close();
@@ -540,10 +786,10 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Título da reunião (ex: Alinhamento Q4 com Diretoria)"
-                className="md:col-span-6 bg-[#090B10] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
+                className="md:col-span-5 bg-[#090B10] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
               />
 
-              <div className="md:col-span-4 grid grid-cols-3 bg-[#090B10] border border-white/10 rounded-xl p-1 text-[11px] gap-1">
+              <div className="md:col-span-3 grid grid-cols-3 bg-[#090B10] border border-white/10 rounded-xl p-1 text-[11px] gap-1">
                 <button
                   type="button"
                   onClick={() => setAudioSource('mic')}
@@ -551,7 +797,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                     audioSource === 'mic' ? 'bg-indigo-500/20 text-indigo-300 font-medium' : 'text-slate-400'
                   }`}
                 >
-                  <Mic className="w-3.5 h-3.5 shrink-0" /> Celular/Mic
+                  <Mic className="w-3.5 h-3.5 shrink-0" /> Mic
                 </button>
                 <button
                   type="button"
@@ -560,7 +806,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                     audioSource === 'room_mic' ? 'bg-emerald-500/20 text-emerald-300 font-medium' : 'text-slate-400'
                   }`}
                 >
-                  <Users className="w-3.5 h-3.5 shrink-0" /> Mic da Sala
+                  <Users className="w-3.5 h-3.5 shrink-0" /> Sala
                 </button>
                 <button
                   type="button"
@@ -569,16 +815,35 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                     audioSource === 'meeting_pc' ? 'bg-cyan-500/20 text-cyan-300 font-medium' : 'text-slate-400'
                   }`}
                 >
-                  <MonitorSpeaker className="w-3.5 h-3.5 shrink-0" /> PC + Mic
+                  <MonitorSpeaker className="w-3.5 h-3.5 shrink-0" /> PC
                 </button>
               </div>
 
               <button
                 onClick={handleStartMeeting}
-                className="md:col-span-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 hover:opacity-90 cursor-pointer"
+                disabled={importingAudio}
+                className="md:col-span-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 hover:opacity-90 cursor-pointer disabled:opacity-50"
               >
                 <Mic className="w-4 h-4" />
                 Iniciar
+              </button>
+
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac"
+                className="hidden"
+                onChange={(e) => handleImportAudio(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                disabled={importingAudio}
+                className="md:col-span-2 py-2.5 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Enviar gravação pronta (MP3, WAV, M4A, WebM) até 19 MB para transcrição integral e ata"
+              >
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                {importingAudio ? 'Transcrevendo...' : 'Importar Áudio'}
               </button>
             </div>
 
@@ -720,7 +985,11 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
               {meetings.map((m) => (
                 <div
                   key={m.id}
-                  onClick={() => setSelected(m)}
+                  onClick={() => {
+                    setSelected(m);
+                    setEditingAta(false);
+                    setSpeakerFilter('all');
+                  }}
                   className={`p-3 rounded-xl border cursor-pointer transition ${
                     selected?.id === m.id
                       ? 'bg-indigo-500/15 border-indigo-400/40'
@@ -730,15 +999,27 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-white truncate">{m.title}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {new Date(m.startedAt).toLocaleString('pt-BR', {
-                          day: '2-digit',
-                          month: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                        {' • '}
-                        {m.status === 'recording' ? 'Ao vivo' : 'Concluída'}
+                      <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>
+                          {new Date(m.startedAt).toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        <span>•</span>
+                        <span>{m.status === 'recording' ? 'Ao vivo' : 'Concluída'}</span>
+                        {m.postData.resolutions.length > 0 && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300">
+                            {m.postData.resolutions.length} res.
+                          </span>
+                        )}
+                        {m.postData.ideas.length > 0 && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300">
+                            {m.postData.ideas.length} ideias
+                          </span>
+                        )}
                       </div>
                     </div>
                     {m.id !== recordingId && (
@@ -760,231 +1041,861 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
           )}
         </div>
 
-        {/* Selected Meeting Detail / Live Copilot Panels */}
+        {/* Selected Meeting Detail / Live Cockpit & Central Pós-Reunião */}
         <div className="lg:col-span-8 space-y-4">
           {!selected ? (
             <div className="bg-[#111622] border border-white/8 rounded-2xl p-10 text-center text-xs text-slate-500">
-              Inicie uma nova reunião acima ou selecione uma reunião do histórico para ver transcrição, sugestões do copiloto e ata.
+              Inicie uma nova reunião, importe uma gravação de áudio acima ou selecione uma reunião do histórico para abrir a Central Pós-Reunião.
             </div>
-          ) : (
-            <>
-              {/* Title + Audio Replay */}
-              <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base font-semibold text-white">{selected.title}</h2>
-                    {selected.confidentiality === 'local_only' && (
-                      <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                        <Lock className="w-3 h-3" /> Local-Only
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-400">
-                    Fonte:{' '}
-                    {selected.audioSource === 'room_mic'
-                      ? 'Microfone da Sala'
-                      : selected.audioSource === 'meeting_pc'
-                        ? 'Sistema PC + Mic'
-                        : 'Microfone Pessoal / Celular'}{' '}
-                    • {selected.transcript.length} falas • {selected.suggestions.length} sugestões
-                  </p>
-                </div>
+          ) : (() => {
+            const uniqueSpeakers = Array.from(
+              new Set(selected.transcript.map((s) => s.speaker.trim()).filter(Boolean))
+            );
+            const filteredResolutions = selected.postData.resolutions.filter(
+              (r) => resolutionFilter === 'all' || r.status === resolutionFilter
+            );
+            const filteredIdeas = selected.postData.ideas.filter(
+              (i) => ideaImpactFilter === 'all' || i.impact === ideaImpactFilter
+            );
+            const filteredActions = selected.detectedActions.filter((a) => {
+              if (actionTypeFilter !== 'all' && a.type !== actionTypeFilter) return false;
+              if (actionStatusFilter === 'pending' && a.applied) return false;
+              if (actionStatusFilter === 'applied' && !a.applied) return false;
+              return true;
+            });
+            const pendingActionsCount = selected.detectedActions.filter((a) => !a.applied).length;
+            const filteredTranscript = selected.transcript.filter((seg) => {
+              if (speakerFilter !== 'all' && seg.speaker !== speakerFilter) return false;
+              if (transcriptSearch.trim()) {
+                const q = transcriptSearch.trim().toLowerCase();
+                return (
+                  seg.text.toLowerCase().includes(q) ||
+                  seg.speaker.toLowerCase().includes(q)
+                );
+              }
+              return true;
+            });
 
-                {selected.hasAudio && (
-                  <audio controls src={`/api/meetings/${selected.id}/audio`} className="h-9 max-w-xs" />
-                )}
-              </div>
+            const modeBadge =
+              selected.postData.processingMode === 'full_audio_high_precision'
+                ? { label: 'Alta Precisão (Áudio Integral)', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' }
+                : selected.postData.processingMode === 'imported_audio'
+                  ? { label: 'Áudio Importado', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-400/30' }
+                  : selected.postData.processingMode === 'manual_treated'
+                    ? { label: 'Tratado Manualmente', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
+                    : null;
 
-              {/* Manual context input during live meeting */}
-              {selected.id === recordingId && selected.confidentiality !== 'local_only' && (
-                <div className="flex gap-2">
-                  <input
-                    value={manualNote}
-                    onChange={(e) => setManualNote(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSendManualContext()}
-                    placeholder="Sussurre contexto para o copiloto (ex: 'O orçamento máximo é R$ 50 mil')..."
-                    className="flex-1 bg-[#111622] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500/50"
-                  />
-                  <button
-                    onClick={handleSendManualContext}
-                    disabled={analyzingChunk || !manualNote.trim()}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-500 text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
-                  >
-                    Enviar ao Copiloto
-                  </button>
-                </div>
-              )}
-
-              {/* Approved Decisions Cards */}
-              {selected.decisions.length > 0 && (
-                <div className="bg-[#111622] border border-emerald-500/25 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Decisões Aprovadas ({selected.decisions.length})
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {selected.decisions.map((dec, idx) => (
-                      <div key={idx} className="p-3 rounded-xl bg-[#090B10] border border-emerald-500/20 text-xs text-slate-200 flex items-start gap-2">
-                        <span className="text-emerald-400 font-mono text-[11px] mt-0.5">#{idx + 1}</span>
-                        <span className="leading-relaxed">{dec}</span>
+            return (
+              <>
+                {/* Header + Audio Replay + High Precision Reprocess */}
+                <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-semibold text-white">{selected.title}</h2>
+                        {selected.confidentiality === 'local_only' && (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            <Lock className="w-3 h-3" /> Local-Only
+                          </span>
+                        )}
+                        {modeBadge && (
+                          <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded border ${modeBadge.cls}`}>
+                            <Sparkles className="w-3 h-3" /> {modeBadge.label}
+                          </span>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                      <p className="text-xs text-slate-400">
+                        Fonte:{' '}
+                        {selected.audioSource === 'room_mic'
+                          ? 'Microfone da Sala'
+                          : selected.audioSource === 'meeting_pc'
+                            ? 'Sistema PC + Mic'
+                            : 'Microfone / Arquivo'}{' '}
+                        • {selected.transcript.length} falas • {selected.postData.resolutions.length} resoluções •{' '}
+                        {selected.postData.ideas.length} ideias • {selected.detectedActions.length} ações
+                      </p>
+                      {selected.postData.participants.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-[10px] text-slate-500 uppercase tracking-wider">Participantes:</span>
+                          {selected.postData.participants.map((p, idx) => (
+                            <span
+                              key={idx}
+                              className="text-[11px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-300"
+                            >
+                              {p}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
-              {/* Executive Summary (Ata) */}
-              {selected.executiveSummary && (
-                <div className="bg-[#111622] border border-indigo-400/25 rounded-2xl p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-cyan-400" /> Ata Executiva
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        onClick={() => handleGenerateFromMeeting('dashboard')}
-                        disabled={studioBusy !== null}
-                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" /> {studioBusy === 'dashboard' ? 'Gerando...' : 'Gerar Painel'}
-                      </button>
-                      <button
-                        onClick={() => handleGenerateFromMeeting('brainstorm')}
-                        disabled={studioBusy !== null}
-                        className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-xs text-indigo-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <Lightbulb className="w-3.5 h-3.5" /> {studioBusy === 'brainstorm' ? 'Gerando...' : 'Brainstorming'}
-                      </button>
-                      <button
-                        onClick={() =>
-                          downloadTextFile(
-                            `${selected.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.md`,
-                            `# ${selected.title}\n\n${selected.executiveSummary}`
-                          )
-                        }
-                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" /> .md
-                      </button>
-                      <button
-                        onClick={() => exportMeetingPdf(selected)}
-                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5" /> PDF
-                      </button>
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(selected.executiveSummary);
-                          setCopiedAta(true);
-                          setTimeout(() => setCopiedAta(false), 2000);
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" /> {copiedAta ? 'Copiada!' : 'Copiar'}
-                      </button>
+                    <div className="flex flex-col items-end gap-2 shrink-0">
+                      {selected.hasAudio && (
+                        <audio controls src={`/api/meetings/${selected.id}/audio`} className="h-9 max-w-xs" />
+                      )}
+                      {selected.id !== recordingId && selected.confidentiality !== 'local_only' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowReprocessFocus((v) => !v)}
+                            className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-300 flex items-center gap-1 cursor-pointer"
+                            title="Definir foco para reprocessamento"
+                          >
+                            <Filter className="w-3 h-3" /> Foco
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleReprocessMeeting}
+                            disabled={reprocessing}
+                            className="px-3 py-1 rounded-lg bg-gradient-to-r from-indigo-500/30 to-cyan-500/30 hover:from-indigo-500/40 hover:to-cyan-500/40 border border-cyan-500/40 text-xs font-medium text-cyan-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${reprocessing ? 'animate-spin' : ''}`} />
+                            {reprocessing
+                              ? 'Reprocessando áudio...'
+                              : selected.hasAudio
+                                ? 'Reprocessar Alta Precisão'
+                                : 'Regerar Ata & Dados'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="text-xs text-slate-200 bg-[#090B10] p-4 rounded-xl border border-white/8">
-                    <MarkdownText content={selected.executiveSummary} />
-                  </div>
-                </div>
-              )}
 
-              {/* Split Panels: Suggestions & Detected Actions */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" /> Sugestões do Copiloto
-                  </h3>
-                  {selected.suggestions.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4">Aguardando falas para gerar sugestões estratégicas...</p>
-                  ) : (
-                    <div className="space-y-2 max-h-64 overflow-y-auto">
-                      {[...selected.suggestions].reverse().map((s) => {
-                        const badge = suggestionBadge(s.category);
-                        const Icon = badge.icon;
-                        return (
-                          <div key={s.id} className="p-3 rounded-xl bg-[#090B10] border border-white/8 space-y-1.5">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${badge.cls}`}>
-                              <Icon className="w-3 h-3" /> {badge.label}
-                            </span>
-                            <p className="text-xs text-slate-200 leading-relaxed">{s.text}</p>
+                  {showReprocessFocus && selected.id !== recordingId && (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-white/8">
+                      <input
+                        value={reprocessFocus}
+                        onChange={(e) => setReprocessFocus(e.target.value)}
+                        placeholder="Foco opcional do tratamento (ex: 'Destacar prazos comerciais e valores de orçamento')..."
+                        className="flex-1 bg-[#090B10] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleReprocessMeeting}
+                        disabled={reprocessing}
+                        className="px-3.5 py-1.5 rounded-xl bg-cyan-500 text-slate-950 font-semibold text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        Aplicar & Reprocessar
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Recording View vs Post-Meeting Workbench */}
+                {selected.id === recordingId ? (
+                  <>
+                    {selected.confidentiality !== 'local_only' && (
+                      <div className="flex gap-2">
+                        <input
+                          value={manualNote}
+                          onChange={(e) => setManualNote(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && handleSendManualContext()}
+                          placeholder="Sussurre contexto para o copiloto (ex: 'O orçamento máximo é R$ 50 mil')..."
+                          className="flex-1 bg-[#111622] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500/50"
+                        />
+                        <button
+                          onClick={handleSendManualContext}
+                          disabled={analyzingChunk || !manualNote.trim()}
+                          className="px-3.5 py-2 rounded-xl bg-indigo-500 text-white text-xs font-medium disabled:opacity-50 cursor-pointer"
+                        >
+                          Enviar ao Copiloto
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-cyan-400" /> Sugestões do Copiloto
+                        </h3>
+                        {selected.suggestions.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-4">Aguardando falas para gerar sugestões estratégicas...</p>
+                        ) : (
+                          <div className="space-y-2 max-h-64 overflow-y-auto">
+                            {[...selected.suggestions].reverse().map((s) => {
+                              const badge = suggestionBadge(s.category);
+                              const Icon = badge.icon;
+                              return (
+                                <div key={s.id} className="p-3 rounded-xl bg-[#090B10] border border-white/8 space-y-1.5">
+                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${badge.cls}`}>
+                                    <Icon className="w-3 h-3" /> {badge.label}
+                                  </span>
+                                  <p className="text-xs text-slate-200 leading-relaxed">{s.text}</p>
+                                </div>
+                              );
+                            })}
                           </div>
+                        )}
+                      </div>
+
+                      <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> Ações Detectadas ao Vivo
+                        </h3>
+                        {selected.detectedActions.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-4">Nenhuma tarefa ou evento detectado ainda.</p>
+                        ) : (
+                          <div className="space-y-2 max-h-64 overflow-y-auto">
+                            {selected.detectedActions.map((a) => (
+                              <div key={a.id} className="p-3 rounded-xl bg-[#090B10] border border-white/8 space-y-2">
+                                <div>
+                                  <span className="text-[10px] uppercase font-semibold text-indigo-300">
+                                    {a.type === 'event' ? 'Agenda' : a.type === 'note' ? 'Nota' : 'Tarefa'}
+                                  </span>
+                                  <div className="text-xs font-medium text-white">{a.title}</div>
+                                  {a.details && <p className="text-[11px] text-slate-400 mt-0.5">{a.details}</p>}
+                                </div>
+                                <button
+                                  disabled={a.applied}
+                                  onClick={() => handleApplyAction(selected.id, a.id)}
+                                  className={`w-full py-1.5 rounded-lg text-[11px] font-medium transition ${
+                                    a.applied
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 cursor-pointer'
+                                  }`}
+                                >
+                                  {a.applied ? '✓ Aplicado ao Cofre' : '+ Aplicar ao Cofre'}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Transcrição ao Vivo
+                      </h3>
+                      {selected.transcript.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-4">
+                          {selected.confidentiality === 'local_only'
+                            ? 'Modo 100% Local ativo — o áudio está sendo gravado criptografado sem transcrição na nuvem.'
+                            : 'Aguardando segmentos de transcrição...'}
+                        </p>
+                      ) : (
+                        <div className="space-y-2 max-h-72 overflow-y-auto">
+                          {selected.transcript.map((seg) => (
+                            <div key={seg.id} className="text-xs leading-relaxed">
+                              <span className="text-slate-500 mr-2">
+                                {new Date(seg.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                              <span className="text-cyan-400 font-semibold mr-1.5">{seg.speaker}:</span>
+                              <span className="text-slate-200">{seg.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Central Pós-Reunião Tabs */}
+                    <div className="flex flex-wrap gap-1.5 bg-[#111622] border border-white/8 rounded-2xl p-1.5">
+                      {(
+                        [
+                          { id: 'ata', label: 'Ata Executiva', icon: FileText },
+                          {
+                            id: 'resolutions',
+                            label: `Resoluções (${selected.postData.resolutions.length || selected.decisions.length})`,
+                            icon: CheckCircle2,
+                          },
+                          { id: 'ideas', label: `Ideias (${selected.postData.ideas.length})`, icon: Lightbulb },
+                          { id: 'actions', label: `Ações (${selected.detectedActions.length})`, icon: ListChecks },
+                          { id: 'transcript', label: `Transcrição & Tratamento (${selected.transcript.length})`, icon: Filter },
+                        ] as const
+                      ).map((tab) => {
+                        const Icon = tab.icon;
+                        const active = postTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setPostTab(tab.id)}
+                            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
+                              active
+                                ? 'bg-indigo-500/20 text-white border border-indigo-400/40'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-white/5 border border-transparent'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>{tab.label}</span>
+                          </button>
                         );
                       })}
                     </div>
-                  )}
-                </div>
 
-                <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> Ações Detectadas
-                  </h3>
-                  {selected.detectedActions.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4">Nenhuma tarefa ou evento detectado ainda.</p>
-                  ) : (
-                    <div className="space-y-2 max-h-64 overflow-y-auto">
-                      {selected.detectedActions.map((a) => (
-                        <div key={a.id} className="p-3 rounded-xl bg-[#090B10] border border-white/8 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-[10px] uppercase font-semibold text-indigo-300">
-                                {a.type === 'event' ? 'Agenda' : a.type === 'note' ? 'Nota' : 'Tarefa'}
-                              </span>
-                              <div className="text-xs font-medium text-white">{a.title}</div>
-                              {a.details && <p className="text-[11px] text-slate-400 mt-0.5">{a.details}</p>}
+                    {/* Tab 1: Ata Executiva + Tópicos + Riscos */}
+                    {postTab === 'ata' && (
+                      <div className="space-y-4">
+                        <div className="bg-[#111622] border border-indigo-400/25 rounded-2xl p-5 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                              <FileText className="w-4 h-4 text-cyan-400" /> Ata Executiva
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {editingAta ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={handleSaveAta}
+                                    disabled={treatmentBusy}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Save className="w-3.5 h-3.5" /> Salvar Ata
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingAta(false)}
+                                    className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" /> Cancelar
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAtaDraft(selected.executiveSummary);
+                                    setEditingAta(true);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-200 flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" /> Editar Ata
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleGenerateFromMeeting('dashboard')}
+                                disabled={studioBusy !== null}
+                                className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <BarChart3 className="w-3.5 h-3.5" /> {studioBusy === 'dashboard' ? 'Gerando...' : 'Gerar Painel'}
+                              </button>
+                              <button
+                                onClick={() => handleGenerateFromMeeting('brainstorm')}
+                                disabled={studioBusy !== null}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-xs text-indigo-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Lightbulb className="w-3.5 h-3.5" /> {studioBusy === 'brainstorm' ? 'Gerando...' : 'Brainstorming'}
+                              </button>
+                              <button
+                                onClick={() =>
+                                  downloadTextFile(
+                                    `${selected.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.md`,
+                                    `# ${selected.title}\n\n${selected.executiveSummary}`
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" /> .md
+                              </button>
+                              <button
+                                onClick={() => exportMeetingPdf(selected)}
+                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Printer className="w-3.5 h-3.5" /> PDF
+                              </button>
+                              <button
+                                onClick={() => {
+                                  navigator.clipboard.writeText(selected.executiveSummary);
+                                  setCopiedAta(true);
+                                  setTimeout(() => setCopiedAta(false), 2000);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5" /> {copiedAta ? 'Copiada!' : 'Copiar'}
+                              </button>
                             </div>
                           </div>
-                          <button
-                            disabled={a.applied}
-                            onClick={() => handleApplyAction(selected.id, a.id)}
-                            className={`w-full py-1.5 rounded-lg text-[11px] font-medium transition ${
-                              a.applied
-                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 cursor-pointer'
-                            }`}
-                          >
-                            {a.applied
-                              ? '✓ Aplicado ao Cofre'
-                              : a.type === 'event'
-                                ? '+ Criar na Agenda'
-                                : a.type === 'note'
-                                  ? '+ Salvar em Notas'
-                                  : '+ Criar Tarefa'}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
 
-              {/* Transcript */}
-              <div className="bg-[#111622] border border-white/8 rounded-2xl p-4 space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Transcrição ao Vivo
-                </h3>
-                {selected.transcript.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4">
-                    {selected.confidentiality === 'local_only'
-                      ? 'Modo 100% Local ativo — o áudio está sendo gravado criptografado sem transcrição na nuvem.'
-                      : 'Aguardando segmentos de transcrição...'}
-                  </p>
-                ) : (
-                  <div className="space-y-2 max-h-72 overflow-y-auto">
-                    {selected.transcript.map((seg) => (
-                      <div key={seg.id} className="text-xs leading-relaxed">
-                        <span className="text-slate-500 mr-2">
-                          {new Date(seg.timestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                        <span className="text-cyan-400 font-semibold mr-1.5">{seg.speaker}:</span>
-                        <span className="text-slate-200">{seg.text}</span>
+                          {editingAta ? (
+                            <textarea
+                              value={ataDraft}
+                              onChange={(e) => setAtaDraft(e.target.value)}
+                              rows={14}
+                              className="w-full bg-[#090B10] border border-cyan-500/40 rounded-xl p-4 text-xs text-slate-100 font-mono leading-relaxed focus:outline-none"
+                            />
+                          ) : selected.executiveSummary ? (
+                            <div className="text-xs text-slate-200 bg-[#090B10] p-4 rounded-xl border border-white/8">
+                              <MarkdownText content={selected.executiveSummary} />
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-500 py-4">
+                              Nenhuma ata gerada ainda. Clique em "Reprocessar Alta Precisão" acima para gerar a ata completa.
+                            </p>
+                          )}
+                        </div>
+
+                        {selected.postData.topics.length > 0 && (
+                          <div className="bg-[#111622] border border-white/8 rounded-2xl p-5 space-y-3">
+                            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                              Pautas & Blocos Temáticos ({selected.postData.topics.length})
+                            </h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              {selected.postData.topics.map((t) => (
+                                <div key={t.id} className="p-3.5 rounded-xl bg-[#090B10] border border-white/8 space-y-1.5">
+                                  <div className="text-xs font-semibold text-white">{t.title}</div>
+                                  <p className="text-[11px] text-slate-400 leading-relaxed">{t.summary}</p>
+                                  {t.keyPoints.length > 0 && (
+                                    <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-300 pt-1">
+                                      {t.keyPoints.map((kp, i) => (
+                                        <li key={i}>{kp}</li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {selected.postData.risks.length > 0 && (
+                          <div className="bg-[#111622] border border-rose-500/20 rounded-2xl p-5 space-y-3">
+                            <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                              <ShieldAlert className="w-3.5 h-3.5" /> Riscos & Bloqueios ({selected.postData.risks.length})
+                            </h3>
+                            <div className="space-y-2">
+                              {selected.postData.risks.map((r) => (
+                                <div key={r.id} className="p-3 rounded-xl bg-[#090B10] border border-rose-500/20 space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-medium text-white">{r.description}</span>
+                                    <span
+                                      className={`text-[10px] uppercase px-2 py-0.5 rounded-full font-semibold ${
+                                        r.severity === 'high'
+                                          ? 'bg-rose-500/20 text-rose-300'
+                                          : r.severity === 'medium'
+                                            ? 'bg-amber-500/20 text-amber-300'
+                                            : 'bg-slate-500/20 text-slate-300'
+                                      }`}
+                                    >
+                                      {r.severity}
+                                    </span>
+                                  </div>
+                                  {r.mitigation && (
+                                    <p className="text-[11px] text-slate-400">
+                                      <strong className="text-slate-300">Mitigação:</strong> {r.mitigation}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ))}
-                  </div>
+                    )}
+
+                    {/* Tab 2: Resoluções */}
+                    {postTab === 'resolutions' && (
+                      <div className="bg-[#111622] border border-emerald-500/25 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Resoluções & Decisões
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                { id: 'all', label: 'Todas' },
+                                { id: 'approved', label: 'Aprovadas' },
+                                { id: 'pending', label: 'Pendentes' },
+                                { id: 'revisit', label: 'Revisitar' },
+                              ] as const
+                            ).map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => setResolutionFilter(f.id)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] cursor-pointer ${
+                                  resolutionFilter === f.id
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                    : 'bg-white/5 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {f.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => setAddingResolution((v) => !v)}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-[11px] text-indigo-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" /> Nova Resolução
+                            </button>
+                          </div>
+                        </div>
+
+                        {addingResolution && (
+                          <div className="p-3 rounded-xl bg-[#090B10] border border-indigo-400/30 flex flex-col sm:flex-row gap-2">
+                            <input
+                              value={newResolutionTitle}
+                              onChange={(e) => setNewResolutionTitle(e.target.value)}
+                              placeholder="Título da resolução aprovada..."
+                              className="flex-1 bg-[#111622] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              value={newResolutionOwner}
+                              onChange={(e) => setNewResolutionOwner(e.target.value)}
+                              placeholder="Responsável"
+                              className="sm:w-40 bg-[#111622] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleAddResolution}
+                              disabled={treatmentBusy || !newResolutionTitle.trim()}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-semibold text-xs cursor-pointer disabled:opacity-50"
+                            >
+                              Adicionar
+                            </button>
+                          </div>
+                        )}
+
+                        {filteredResolutions.length > 0 ? (
+                          <div className="space-y-2.5">
+                            {filteredResolutions.map((res) => (
+                              <div key={res.id} className="p-3.5 rounded-xl bg-[#090B10] border border-white/8 space-y-2">
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div>
+                                    <div className="text-xs font-semibold text-white">{res.title}</div>
+                                    <div className="text-[11px] text-slate-400 mt-0.5">
+                                      Responsável: <span className="text-cyan-300">{res.owner}</span>
+                                      {res.deadline && <> · Prazo: <span className="text-amber-300">{res.deadline}</span></>}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    {(['approved', 'pending', 'revisit'] as const).map((st) => (
+                                      <button
+                                        key={st}
+                                        type="button"
+                                        disabled={treatmentBusy}
+                                        onClick={() => handleUpdateResolutionStatus(res.id, st)}
+                                        className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer ${
+                                          res.status === st
+                                            ? st === 'approved'
+                                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                              : st === 'pending'
+                                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                                : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                            : 'bg-white/5 text-slate-500 hover:text-slate-300'
+                                        }`}
+                                      >
+                                        {st === 'approved' ? 'Aprovada' : st === 'pending' ? 'Pendente' : 'Revisitar'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                {res.rationale && <p className="text-[11px] text-slate-300 leading-relaxed">{res.rationale}</p>}
+                              </div>
+                            ))}
+                          </div>
+                        ) : selected.decisions.length > 0 && resolutionFilter === 'all' ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {selected.decisions.map((dec, idx) => (
+                              <div key={idx} className="p-3 rounded-xl bg-[#090B10] border border-emerald-500/20 text-xs text-slate-200 flex items-start gap-2">
+                                <span className="text-emerald-400 font-mono text-[11px] mt-0.5">#{idx + 1}</span>
+                                <span className="leading-relaxed">{dec}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-500 py-6 text-center">
+                            Nenhuma resolução encontrada com esse filtro.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Tab 3: Ideias */}
+                    {postTab === 'ideas' && (
+                      <div className="bg-[#111622] border border-amber-500/20 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                            <Lightbulb className="w-4 h-4 text-amber-400" /> Ideias & Oportunidades ({filteredIdeas.length})
+                          </h3>
+                          <div className="flex items-center gap-1.5">
+                            {(['all', 'high', 'medium', 'low'] as const).map((lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                onClick={() => setIdeaImpactFilter(lvl)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] cursor-pointer ${
+                                  ideaImpactFilter === lvl
+                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                    : 'bg-white/5 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {lvl === 'all' ? 'Todas' : lvl === 'high' ? 'Alto Impacto' : lvl === 'medium' ? 'Médio' : 'Baixo'}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {filteredIdeas.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-6 text-center">
+                            Nenhuma ideia registrada com este filtro.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {filteredIdeas.map((idea) => (
+                              <div key={idea.id} className="p-4 rounded-xl bg-[#090B10] border border-white/8 flex flex-col justify-between gap-3">
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span
+                                      className={`text-[10px] uppercase px-2 py-0.5 rounded-full font-semibold ${
+                                        idea.impact === 'high'
+                                          ? 'bg-amber-500/20 text-amber-300'
+                                          : idea.impact === 'medium'
+                                            ? 'bg-cyan-500/20 text-cyan-300'
+                                            : 'bg-slate-500/20 text-slate-300'
+                                      }`}
+                                    >
+                                      Impacto {idea.impact}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">{idea.author}</span>
+                                  </div>
+                                  <div className="text-xs font-semibold text-white">{idea.title}</div>
+                                  <p className="text-[11px] text-slate-300 leading-relaxed">{idea.description}</p>
+                                </div>
+                                {idea.promotedTo ? (
+                                  <div className="text-[11px] text-emerald-300 font-medium bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-1.5 text-center">
+                                    ✓ Convertida em {idea.promotedTo === 'note' ? 'Nota' : 'Tarefa'}
+                                  </div>
+                                ) : (
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePromoteIdea(idea.id, 'task')}
+                                      className="py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-[11px] text-indigo-200 font-medium cursor-pointer"
+                                    >
+                                      + Virar Tarefa
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handlePromoteIdea(idea.id, 'note')}
+                                      className="py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-200 font-medium cursor-pointer"
+                                    >
+                                      + Salvar Nota
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Tab 4: Ações */}
+                    {postTab === 'actions' && (
+                      <div className="bg-[#111622] border border-white/8 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                            <ListChecks className="w-4 h-4 text-emerald-400" /> Plano de Ação ({filteredActions.length})
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(['all', 'task', 'event', 'note'] as const).map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => setActionTypeFilter(t)}
+                                className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer ${
+                                  actionTypeFilter === t
+                                    ? 'bg-indigo-500/25 text-indigo-200 border border-indigo-400/40'
+                                    : 'bg-white/5 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {t === 'all' ? 'Todos' : t === 'task' ? 'Tarefas' : t === 'event' ? 'Agenda' : 'Notas'}
+                              </button>
+                            ))}
+                            {(['all', 'pending', 'applied'] as const).map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setActionStatusFilter(st)}
+                                className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer ${
+                                  actionStatusFilter === st
+                                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                                    : 'bg-white/5 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {st === 'all' ? 'Qualquer status' : st === 'pending' ? 'Pendentes' : 'Aplicadas'}
+                              </button>
+                            ))}
+                            {pendingActionsCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleApplyAllActions}
+                                className="px-3 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-[11px] font-semibold text-emerald-300 flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCheck className="w-3.5 h-3.5" /> Aplicar Todas ({pendingActionsCount})
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {filteredActions.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-6 text-center">
+                            Nenhuma ação corresponde aos filtros selecionados.
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {filteredActions.map((a) => (
+                              <div key={a.id} className="p-3.5 rounded-xl bg-[#090B10] border border-white/8 flex flex-col justify-between gap-2.5">
+                                <div>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] uppercase font-semibold text-indigo-300">
+                                      {a.type === 'event' ? 'Agenda' : a.type === 'note' ? 'Nota' : 'Tarefa'}
+                                      {a.priority ? ` · ${a.priority}` : ''}
+                                    </span>
+                                    {a.owner && <span className="text-[11px] text-cyan-300">{a.owner}</span>}
+                                  </div>
+                                  <div className="text-xs font-medium text-white mt-0.5">{a.title}</div>
+                                  {a.details && <p className="text-[11px] text-slate-400 mt-1">{a.details}</p>}
+                                  {a.dueAt && (
+                                    <p className="text-[10px] text-amber-300 mt-1">
+                                      Prazo: {Number.isNaN(Date.parse(a.dueAt)) ? a.dueAt : new Date(a.dueAt).toLocaleString('pt-BR')}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  disabled={a.applied}
+                                  onClick={() => handleApplyAction(selected.id, a.id)}
+                                  className={`w-full py-1.5 rounded-lg text-[11px] font-medium transition ${
+                                    a.applied
+                                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 cursor-pointer'
+                                  }`}
+                                >
+                                  {a.applied
+                                    ? '✓ Aplicado ao Cofre'
+                                    : a.type === 'event'
+                                      ? '+ Criar na Agenda'
+                                      : a.type === 'note'
+                                        ? '+ Salvar em Notas'
+                                        : '+ Criar Tarefa'}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Tab 5: Transcrição & Tratamento */}
+                    {postTab === 'transcript' && (
+                      <div className="bg-[#111622] border border-white/8 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white">
+                            Transcrição & Tratamento de Dados ({filteredTranscript.length}/{selected.transcript.length})
+                          </h3>
+                          <div className="relative sm:w-64">
+                            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                            <input
+                              value={transcriptSearch}
+                              onChange={(e) => setTranscriptSearch(e.target.value)}
+                              placeholder="Filtrar por palavra-chave..."
+                              className="w-full bg-[#090B10] border border-white/10 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500/50"
+                            />
+                          </div>
+                        </div>
+
+                        {uniqueSpeakers.length > 0 && (
+                          <div className="space-y-2.5 bg-[#090B10] border border-white/8 rounded-xl p-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1">Filtrar falante:</span>
+                              <button
+                                type="button"
+                                onClick={() => setSpeakerFilter('all')}
+                                className={`px-2 py-0.5 rounded-full text-[11px] cursor-pointer ${
+                                  speakerFilter === 'all'
+                                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                                    : 'bg-white/5 text-slate-400'
+                                }`}
+                              >
+                                Todos
+                              </button>
+                              {uniqueSpeakers.map((spk) => (
+                                <button
+                                  key={spk}
+                                  type="button"
+                                  onClick={() => setSpeakerFilter(spk)}
+                                  className={`px-2 py-0.5 rounded-full text-[11px] cursor-pointer ${
+                                    speakerFilter === spk
+                                      ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                                      : 'bg-white/5 text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  {spk}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="pt-2 border-t border-white/8 flex flex-wrap items-center gap-2">
+                              <span className="text-[10px] uppercase tracking-wider text-slate-500">Renomear falantes:</span>
+                              {uniqueSpeakers.map((spk) => (
+                                <input
+                                  key={spk}
+                                  value={speakerRenames[spk] ?? ''}
+                                  onChange={(e) =>
+                                    setSpeakerRenames((prev) => ({ ...prev, [spk]: e.target.value }))
+                                  }
+                                  placeholder={spk}
+                                  className="w-36 bg-[#111622] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white placeholder:text-slate-500"
+                                />
+                              ))}
+                              <button
+                                type="button"
+                                onClick={handleRenameSpeakers}
+                                disabled={treatmentBusy || Object.values(speakerRenames).every((v) => !v.trim())}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/30 text-[11px] text-indigo-200 cursor-pointer disabled:opacity-40"
+                              >
+                                Aplicar Nomes
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {filteredTranscript.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-6 text-center">
+                            {selected.confidentiality === 'local_only' && selected.transcript.length === 0
+                              ? 'Modo 100% Local ativo — áudio preservado criptografado sem transcrição na nuvem.'
+                              : 'Nenhum segmento de transcrição encontrado.'}
+                          </p>
+                        ) : (
+                          <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                            {filteredTranscript.map((seg) => (
+                              <div
+                                key={seg.id}
+                                className="group flex items-start justify-between gap-2 p-2.5 rounded-xl bg-[#090B10] border border-white/6 hover:border-white/15 text-xs leading-relaxed"
+                              >
+                                <div>
+                                  <span className="text-slate-500 mr-2">
+                                    {new Date(seg.timestamp).toLocaleTimeString('pt-BR', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </span>
+                                  <span className="text-cyan-400 font-semibold mr-1.5">{seg.speaker}:</span>
+                                  <span className="text-slate-200">{seg.text}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteSegment(seg.id)}
+                                  disabled={treatmentBusy}
+                                  title="Remover ruído / trecho irrelevante"
+                                  className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 p-1 transition cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
-              </div>
-            </>
-          )}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>
