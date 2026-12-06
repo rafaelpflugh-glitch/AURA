@@ -14,10 +14,14 @@ import {
 import type {
   AppSettings,
   AuditLogEntry,
+  BrainstormBoard,
+  BrainstormIdea,
   CalendarEvent,
   ChatMessage,
   ConfidentialityLevel,
+  DashboardWidget,
   GoogleTokens,
+  GroundingSource,
   MeetingRecord,
   MemoryItem,
   NoteItem,
@@ -27,6 +31,7 @@ import type {
   TaskItem,
   TaskPriority,
   TaskStatus,
+  VisualDashboard,
 } from '../types.js';
 
 const require = createRequire(import.meta.url);
@@ -341,7 +346,32 @@ export class VaultDatabase {
         role TEXT NOT NULL,
         content TEXT NOT NULL,
         actions_json TEXT NOT NULL DEFAULT '[]',
+        sources_json TEXT NOT NULL DEFAULT '[]',
         created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS brainstorms (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        goal TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        ideas_json TEXT NOT NULL DEFAULT '[]',
+        confidentiality TEXT NOT NULL DEFAULT 'normal',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS dashboards (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT NOT NULL DEFAULT '',
+        summary TEXT NOT NULL DEFAULT '',
+        widgets_json TEXT NOT NULL DEFAULT '[]',
+        confidentiality TEXT NOT NULL DEFAULT 'normal',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS audit_logs (
@@ -354,6 +384,11 @@ export class VaultDatabase {
         created_at TEXT NOT NULL
       );
     `);
+    try {
+      db.exec(`ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'`);
+    } catch {
+      // column already exists
+    }
   }
 
   private seedDefaults(): void {
@@ -1228,6 +1263,7 @@ export class VaultDatabase {
       role: r.role as 'user' | 'assistant' | 'system',
       content: String(r.content),
       actionsTaken: JSON.parse(String(r.actions_json || '[]')),
+      sources: JSON.parse(String(r.sources_json || '[]')),
       createdAt: String(r.created_at),
     }));
   }
@@ -1236,21 +1272,214 @@ export class VaultDatabase {
     conversationId: string,
     role: 'user' | 'assistant' | 'system',
     content: string,
-    actionsTaken: Array<{ tool: string; summary: string }> = []
+    actionsTaken: Array<{ tool: string; summary: string }> = [],
+    sources: GroundingSource[] = []
   ): ChatMessage {
     const id = newId('msg');
     const now = nowIso();
     this.run(
-      `INSERT INTO messages (id, conversation_id, role, content, actions_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, conversationId, role, content, JSON.stringify(actionsTaken), now],
+      `INSERT INTO messages (id, conversation_id, role, content, actions_json, sources_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, conversationId, role, content, JSON.stringify(actionsTaken), JSON.stringify(sources), now],
       false
     );
     this.run(`UPDATE conversations SET updated_at = ? WHERE id = ?`, [now, conversationId]);
-    return { id, conversationId, role, content, actionsTaken, createdAt: now };
+    return { id, conversationId, role, content, actionsTaken, sources, createdAt: now };
   }
 
   clearConversation(conversationId: string): void {
     this.run(`DELETE FROM messages WHERE conversation_id = ?`, [conversationId]);
+  }
+
+  // ---- Brainstorms ----
+  private mapBrainstorm(row: Record<string, unknown>): BrainstormBoard {
+    return {
+      id: String(row.id),
+      profileId: row.profile_id as ProfileId,
+      title: String(row.title),
+      goal: String(row.goal ?? ''),
+      summary: String(row.summary ?? ''),
+      ideas: JSON.parse(String(row.ideas_json || '[]')),
+      confidentiality: (row.confidentiality as ConfidentialityLevel) ?? 'normal',
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  listBrainstorms(opts: { profileId: ProfileId; excludeLocalOnly?: boolean }): BrainstormBoard[] {
+    const clauses = [`profile_id = ?`];
+    const params: unknown[] = [opts.profileId];
+    if (opts.excludeLocalOnly) {
+      clauses.push(`confidentiality != 'local_only'`);
+    }
+    const rows = this.queryAll(
+      `SELECT * FROM brainstorms WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC`,
+      params
+    );
+    return rows.map((r) => this.mapBrainstorm(r));
+  }
+
+  getBrainstormById(id: string): BrainstormBoard | null {
+    const row = this.queryOne(`SELECT * FROM brainstorms WHERE id = ?`, [id]);
+    return row ? this.mapBrainstorm(row) : null;
+  }
+
+  createBrainstorm(input: {
+    profileId: ProfileId;
+    title: string;
+    goal?: string;
+    summary?: string;
+    ideas?: BrainstormIdea[];
+    confidentiality?: ConfidentialityLevel;
+  }): BrainstormBoard {
+    const id = newId('brn');
+    const now = nowIso();
+    this.run(
+      `INSERT INTO brainstorms (id, profile_id, title, goal, summary, ideas_json, confidentiality, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.profileId,
+        input.title,
+        input.goal ?? '',
+        input.summary ?? '',
+        JSON.stringify(input.ideas ?? []),
+        input.confidentiality ?? 'normal',
+        now,
+        now,
+      ]
+    );
+    return this.getBrainstormById(id)!;
+  }
+
+  updateBrainstorm(
+    id: string,
+    patch: Partial<{
+      title: string;
+      goal: string;
+      summary: string;
+      ideas: BrainstormIdea[];
+      confidentiality: ConfidentialityLevel;
+    }>
+  ): BrainstormBoard | null {
+    const existing = this.getBrainstormById(id);
+    if (!existing) return null;
+    const now = nowIso();
+    this.run(
+      `UPDATE brainstorms SET title = ?, goal = ?, summary = ?, ideas_json = ?, confidentiality = ?, updated_at = ? WHERE id = ?`,
+      [
+        patch.title ?? existing.title,
+        patch.goal ?? existing.goal,
+        patch.summary ?? existing.summary,
+        JSON.stringify(patch.ideas ?? existing.ideas),
+        patch.confidentiality ?? existing.confidentiality,
+        now,
+        id,
+      ]
+    );
+    return this.getBrainstormById(id);
+  }
+
+  deleteBrainstorm(id: string): boolean {
+    const existing = this.getBrainstormById(id);
+    if (!existing) return false;
+    this.run(`DELETE FROM brainstorms WHERE id = ?`, [id]);
+    return true;
+  }
+
+  // ---- Visual Dashboards ----
+  private mapDashboard(row: Record<string, unknown>): VisualDashboard {
+    return {
+      id: String(row.id),
+      profileId: row.profile_id as ProfileId,
+      title: String(row.title),
+      subtitle: String(row.subtitle ?? ''),
+      summary: String(row.summary ?? ''),
+      widgets: JSON.parse(String(row.widgets_json || '[]')),
+      confidentiality: (row.confidentiality as ConfidentialityLevel) ?? 'normal',
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  }
+
+  listDashboards(opts: { profileId: ProfileId; excludeLocalOnly?: boolean }): VisualDashboard[] {
+    const clauses = [`profile_id = ?`];
+    const params: unknown[] = [opts.profileId];
+    if (opts.excludeLocalOnly) {
+      clauses.push(`confidentiality != 'local_only'`);
+    }
+    const rows = this.queryAll(
+      `SELECT * FROM dashboards WHERE ${clauses.join(' AND ')} ORDER BY updated_at DESC`,
+      params
+    );
+    return rows.map((r) => this.mapDashboard(r));
+  }
+
+  getDashboardById(id: string): VisualDashboard | null {
+    const row = this.queryOne(`SELECT * FROM dashboards WHERE id = ?`, [id]);
+    return row ? this.mapDashboard(row) : null;
+  }
+
+  createDashboard(input: {
+    profileId: ProfileId;
+    title: string;
+    subtitle?: string;
+    summary?: string;
+    widgets?: DashboardWidget[];
+    confidentiality?: ConfidentialityLevel;
+  }): VisualDashboard {
+    const id = newId('dsh');
+    const now = nowIso();
+    this.run(
+      `INSERT INTO dashboards (id, profile_id, title, subtitle, summary, widgets_json, confidentiality, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.profileId,
+        input.title,
+        input.subtitle ?? '',
+        input.summary ?? '',
+        JSON.stringify(input.widgets ?? []),
+        input.confidentiality ?? 'normal',
+        now,
+        now,
+      ]
+    );
+    return this.getDashboardById(id)!;
+  }
+
+  updateDashboard(
+    id: string,
+    patch: Partial<{
+      title: string;
+      subtitle: string;
+      summary: string;
+      widgets: DashboardWidget[];
+      confidentiality: ConfidentialityLevel;
+    }>
+  ): VisualDashboard | null {
+    const existing = this.getDashboardById(id);
+    if (!existing) return null;
+    const now = nowIso();
+    this.run(
+      `UPDATE dashboards SET title = ?, subtitle = ?, summary = ?, widgets_json = ?, confidentiality = ?, updated_at = ? WHERE id = ?`,
+      [
+        patch.title ?? existing.title,
+        patch.subtitle ?? existing.subtitle,
+        patch.summary ?? existing.summary,
+        JSON.stringify(patch.widgets ?? existing.widgets),
+        patch.confidentiality ?? existing.confidentiality,
+        now,
+        id,
+      ]
+    );
+    return this.getDashboardById(id);
+  }
+
+  deleteDashboard(id: string): boolean {
+    const existing = this.getDashboardById(id);
+    if (!existing) return false;
+    this.run(`DELETE FROM dashboards WHERE id = ?`, [id]);
+    return true;
   }
 
   // ---- Audit Logs ----

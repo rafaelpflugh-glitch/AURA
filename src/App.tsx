@@ -9,6 +9,7 @@ import { MeetingsView } from './components/MeetingsView';
 import { CalendarView } from './components/CalendarView';
 import { WorkspaceView } from './components/WorkspaceView';
 import { SettingsView } from './components/SettingsView';
+import { StudioView } from './components/StudioView';
 import type { AppSettings, DashboardData, ProfileId } from './types';
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
   const [initialized, setInitialized] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [studioSubTab, setStudioSubTab] = useState<'dashboards' | 'brainstorms'>('dashboards');
   const [profileId, setProfileId] = useState<ProfileId>('work');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
@@ -118,7 +120,21 @@ export default function App() {
           />
         )}
         {activeTab === 'meetings' && (
-          <MeetingsView profileId={profileId} onDataMutated={refreshData} />
+          <MeetingsView
+            profileId={profileId}
+            onDataMutated={refreshData}
+            onOpenStudio={(sub) => {
+              setStudioSubTab(sub);
+              setActiveTab('studio');
+            }}
+          />
+        )}
+        {activeTab === 'studio' && (
+          <StudioView
+            profileId={profileId}
+            initialSubTab={studioSubTab}
+            onDataMutated={refreshData}
+          />
         )}
         {activeTab === 'calendar' && (
           <CalendarView

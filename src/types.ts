@@ -99,13 +99,103 @@ export interface MemoryItem {
   createdAt: string;
 }
 
+export interface FileAttachment {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   actionsTaken: Array<{ tool: string; summary: string }>;
+  sources?: GroundingSource[];
   createdAt: string;
+}
+
+export interface BrainstormIdea {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  impact: 'high' | 'medium' | 'low';
+  effort: 'low' | 'medium' | 'high';
+  pros: string[];
+  cons: string[];
+  status: 'idea' | 'shortlisted' | 'approved' | 'discarded';
+  votes: number;
+}
+
+export interface BrainstormBoard {
+  id: string;
+  profileId: ProfileId;
+  title: string;
+  goal: string;
+  summary: string;
+  ideas: BrainstormIdea[];
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DashboardWidget =
+  | {
+      id: string;
+      type: 'kpi';
+      title: string;
+      value: string;
+      delta?: string;
+      tone?: 'cyan' | 'indigo' | 'emerald' | 'amber' | 'rose';
+    }
+  | {
+      id: string;
+      type: 'bar';
+      title: string;
+      items: Array<{ label: string; value: number; unit?: string }>;
+    }
+  | {
+      id: string;
+      type: 'line';
+      title: string;
+      items: Array<{ label: string; value: number }>;
+    }
+  | {
+      id: string;
+      type: 'donut';
+      title: string;
+      items: Array<{ label: string; value: number }>;
+    }
+  | {
+      id: string;
+      type: 'table';
+      title: string;
+      columns: string[];
+      rows: string[][];
+    }
+  | {
+      id: string;
+      type: 'timeline';
+      title: string;
+      items: Array<{ date: string; title: string; status: 'done' | 'active' | 'planned' }>;
+    };
+
+export interface VisualDashboard {
+  id: string;
+  profileId: ProfileId;
+  title: string;
+  subtitle: string;
+  summary: string;
+  widgets: DashboardWidget[];
+  confidentiality: ConfidentialityLevel;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AuditLogEntry {

@@ -9,10 +9,11 @@ import {
   Shield,
   Briefcase,
   User,
+  BarChart3,
 } from 'lucide-react';
 import type { ProfileId } from '../types';
 
-export type NavTab = 'dashboard' | 'chat' | 'meetings' | 'calendar' | 'workspace' | 'settings';
+export type NavTab = 'dashboard' | 'chat' | 'meetings' | 'studio' | 'calendar' | 'workspace' | 'settings';
 
 interface SidebarNavProps {
   activeTab: NavTab;
@@ -28,6 +29,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: ty
   { id: 'dashboard', label: 'Painel', shortLabel: 'Hoje', icon: LayoutDashboard },
   { id: 'chat', label: 'Assistente', shortLabel: 'AURA', icon: MessageSquareText },
   { id: 'meetings', label: 'Reuniões', shortLabel: 'Reuniões', icon: Mic },
+  { id: 'studio', label: 'Estúdio & Painéis', shortLabel: 'Estúdio', icon: BarChart3 },
   { id: 'calendar', label: 'Agenda', shortLabel: 'Agenda', icon: CalendarDays },
   { id: 'workspace', label: 'Tarefas & Notas', shortLabel: 'Notas', icon: CheckSquare },
   { id: 'settings', label: 'Ajustes & Sigilo', shortLabel: 'Ajustes', icon: Settings },

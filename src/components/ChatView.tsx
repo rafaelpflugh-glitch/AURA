@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Send, Sparkles, Trash2, CheckCircle2, Cpu, Mic } from 'lucide-react';
+import { Send, Sparkles, Trash2, CheckCircle2, Cpu, Mic, Globe, Paperclip, X, ExternalLink } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { ACCEPTED_UPLOAD_TYPES, readFilesAsAttachments } from '../lib/files';
 import { MarkdownText } from './MarkdownText';
-import type { ChatMessage, ProfileId } from '../types';
+import type { ChatMessage, FileAttachment, ProfileId } from '../types';
 
 interface ChatViewProps {
   profileId: ProfileId;
@@ -29,6 +30,8 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [model, setModel] = useState(defaultModel || 'gemini-3.5-flash-lite');
+  const [webSearch, setWebSearch] = useState(false);
+  const [attachments, setAttachments] = useState<FileAttachment[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -58,22 +61,33 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
   async function sendMessage(text: string) {
     if (!text.trim() || loading) return;
     setError(null);
+    const currentAttachments = attachments;
     const optimistic: ChatMessage = {
       id: `tmp_${Date.now()}`,
       conversationId: 'local',
       role: 'user',
-      content: text.trim(),
+      content:
+        currentAttachments.length > 0
+          ? `${text.trim()}\n\n[Anexos: ${currentAttachments.map((a) => a.name).join(', ')}]`
+          : text.trim(),
       actionsTaken: [],
       createdAt: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, optimistic]);
     setInput('');
+    setAttachments([]);
     setLoading(true);
 
     try {
       const res = await apiFetch<{ assistantMessage: ChatMessage }>('/chat', {
         method: 'POST',
-        body: JSON.stringify({ profileId, message: text.trim(), modelOverride: model }),
+        body: JSON.stringify({
+          profileId,
+          message: text.trim(),
+          modelOverride: model,
+          enableWebSearch: webSearch,
+          attachments: currentAttachments,
+        }),
       });
       setMessages((prev) => [...prev, res.assistantMessage]);
       if (res.assistantMessage.actionsTaken?.length > 0) {
@@ -109,6 +123,20 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWebSearch((w) => !w)}
+            title="Permitir pesquisa ao vivo na Web via Google Search"
+            className={`px-2.5 py-1 rounded-lg border text-xs flex items-center gap-1.5 transition cursor-pointer ${
+              webSearch
+                ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                : 'bg-[#090B10] border-white/10 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Pesquisa Web</span>
+          </button>
+
           <div className="flex items-center gap-1.5 bg-[#090B10] border border-white/10 rounded-lg px-2 py-1 text-xs">
             <Cpu className="w-3.5 h-3.5 text-indigo-400" />
             <select
@@ -192,6 +220,22 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
               ) : (
                 <MarkdownText content={m.content} />
               )}
+              {m.sources && m.sources.length > 0 && (
+                <div className="pt-2 border-t border-white/8 flex flex-wrap gap-1.5">
+                  {m.sources.map((s, idx) => (
+                    <a
+                      key={idx}
+                      href={s.uri}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 text-[11px] hover:bg-cyan-500/20"
+                    >
+                      <ExternalLink className="w-2.5 h-2.5" />
+                      <span className="max-w-[180px] truncate">{s.title}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -213,30 +257,72 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
         <div ref={bottomRef} />
       </div>
 
-      {/* Input */}
-      <form onSubmit={handleSubmit} className="p-3 border-t border-white/8 bg-[#0D1018] flex gap-2">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Escreva o que precisa planejar, agendar ou anotar..."
-          className="flex-1 bg-[#090B10] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
-        />
-        <button
-          type="button"
-          onClick={onOpenVoice}
-          title="Falar com AURA (Alt+A)"
-          className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-cyan-300 flex items-center justify-center cursor-pointer"
-        >
-          <Mic className="w-4 h-4" />
-        </button>
-        <button
-          type="submit"
-          disabled={loading || !input.trim()}
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-slate-950 font-semibold text-sm flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-        >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
+      {/* Attachments + Input */}
+      <div className="border-t border-white/8 bg-[#0D1018]">
+        {attachments.length > 0 && (
+          <div className="px-3 pt-2.5 flex flex-wrap gap-1.5">
+            {attachments.map((f, idx) => (
+              <span
+                key={idx}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 text-xs"
+              >
+                {f.name}
+                <button
+                  type="button"
+                  onClick={() => setAttachments((p) => p.filter((_, i) => i !== idx))}
+                  className="cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <form onSubmit={handleSubmit} className="p-3 flex gap-2">
+          <label
+            title="Anexar PDF, CSV, TXT ou Imagem"
+            className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 flex items-center justify-center cursor-pointer"
+          >
+            <Paperclip className="w-4 h-4" />
+            <input
+              type="file"
+              multiple
+              accept={ACCEPTED_UPLOAD_TYPES}
+              className="hidden"
+              onChange={async (e) => {
+                try {
+                  const added = await readFilesAsAttachments(e.target.files);
+                  setAttachments((prev) => [...prev, ...added].slice(0, 4));
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Erro ao ler anexo.');
+                }
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Escreva, pesquise ou anexe um arquivo para analisar..."
+            className="flex-1 bg-[#090B10] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
+          />
+          <button
+            type="button"
+            onClick={onOpenVoice}
+            title="Falar com AURA (Alt+A)"
+            className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-cyan-300 flex items-center justify-center cursor-pointer"
+          >
+            <Mic className="w-4 h-4" />
+          </button>
+          <button
+            type="submit"
+            disabled={loading || !input.trim()}
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-slate-950 font-semibold text-sm flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

@@ -7,6 +7,11 @@ import type { SessionManager } from '../security/session.js';
 import type { GoogleConnector } from '../connectors/googleConnector.js';
 import { organizeDayWithAi, runAgentChat } from '../agent/orchestrator.js';
 import { analyzeMeetingChunk, finalizeMeeting } from '../meeting/copilot.js';
+import {
+  expandBrainstormBoard,
+  generateBrainstormBoard,
+  generateVisualDashboard,
+} from '../studio/studio.js';
 import type { ConfidentialityLevel, ProfileId, TaskPriority, TaskStatus } from '../types.js';
 
 function parseProfile(raw: unknown): ProfileId {
@@ -254,6 +259,16 @@ export function createApiRouter(opts: {
         profileId: z.enum(['personal', 'work']),
         message: z.string().min(1),
         modelOverride: z.string().optional(),
+        enableWebSearch: z.boolean().optional(),
+        attachments: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              mimeType: z.string(),
+              dataBase64: z.string().min(1),
+            })
+          )
+          .optional(),
       });
       const body = schema.parse(req.body);
       const conversationId = vault.getOrCreateDefaultConversation(body.profileId);
@@ -264,6 +279,8 @@ export function createApiRouter(opts: {
         conversationId,
         userMessage: body.message,
         modelOverride: body.modelOverride,
+        enableWebSearch: body.enableWebSearch,
+        attachments: body.attachments,
       });
       res.json(result);
     } catch (err) {
@@ -692,6 +709,160 @@ export function createApiRouter(opts: {
   router.post('/connectors/google/disconnect', (_req, res) => {
     vault.setGoogleTokens(null);
     res.json({ ok: true });
+  });
+
+  // ---- Studio: Brainstorming ----
+  router.get('/brainstorms', (req, res) => {
+    const profileId = parseProfile(req.query.profile);
+    res.json({ brainstorms: vault.listBrainstorms({ profileId }) });
+  });
+
+  router.post('/brainstorms/generate', async (req, res) => {
+    try {
+      const schema = z.object({
+        profileId: z.enum(['personal', 'work']),
+        topic: z.string().min(1),
+        goal: z.string().optional(),
+        meetingId: z.string().optional(),
+        confidentiality: z.enum(['normal', 'restricted', 'local_only']).optional(),
+        attachments: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              mimeType: z.string(),
+              dataBase64: z.string().min(1),
+            })
+          )
+          .optional(),
+      });
+      const body = schema.parse(req.body);
+      const board = await generateBrainstormBoard({
+        vault,
+        profileId: body.profileId,
+        topic: body.topic,
+        goal: body.goal,
+        meetingId: body.meetingId,
+        attachments: body.attachments,
+        confidentiality: body.confidentiality,
+      });
+      res.status(201).json({ board });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.post('/brainstorms/:id/expand', async (req, res) => {
+    try {
+      const schema = z.object({ instruction: z.string().min(1) });
+      const { instruction } = schema.parse(req.body);
+      const board = await expandBrainstormBoard({
+        vault,
+        boardId: String(req.params.id),
+        instruction,
+      });
+      res.json({ board });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.put('/brainstorms/:id', (req, res) => {
+    try {
+      const schema = z.object({
+        title: z.string().optional(),
+        goal: z.string().optional(),
+        summary: z.string().optional(),
+        ideas: z.array(z.any()).optional(),
+      });
+      const patch = schema.parse(req.body);
+      const board = vault.updateBrainstorm(String(req.params.id), patch);
+      if (!board) {
+        res.status(404).json({ error: 'Quadro não encontrado.' });
+        return;
+      }
+      res.json({ board });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.post('/brainstorms/:id/to-task', (req, res) => {
+    try {
+      const schema = z.object({ ideaId: z.string().min(1) });
+      const { ideaId } = schema.parse(req.body);
+      const board = vault.getBrainstormById(String(req.params.id));
+      if (!board) {
+        res.status(404).json({ error: 'Quadro não encontrado.' });
+        return;
+      }
+      const idea = board.ideas.find((i) => i.id === ideaId);
+      if (!idea) {
+        res.status(404).json({ error: 'Ideia não encontrada.' });
+        return;
+      }
+      const task = vault.createTask({
+        profileId: board.profileId,
+        title: idea.title,
+        description: `${idea.description}\n\n(Origem: Brainstorming "${board.title}")`,
+        priority: idea.impact === 'high' ? 'high' : 'medium',
+        estimatedMinutes: idea.effort === 'high' ? 90 : idea.effort === 'medium' ? 45 : 25,
+        tags: [idea.category],
+        confidentiality: board.confidentiality,
+      });
+      const updatedIdeas = board.ideas.map((i) =>
+        i.id === ideaId ? { ...i, status: 'approved' as const } : i
+      );
+      const updatedBoard = vault.updateBrainstorm(board.id, { ideas: updatedIdeas });
+      res.json({ board: updatedBoard, task });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.delete('/brainstorms/:id', (req, res) => {
+    res.json({ deleted: vault.deleteBrainstorm(String(req.params.id)) });
+  });
+
+  // ---- Studio: Visual Dashboards ----
+  router.get('/dashboards', (req, res) => {
+    const profileId = parseProfile(req.query.profile);
+    res.json({ dashboards: vault.listDashboards({ profileId }) });
+  });
+
+  router.post('/dashboards/generate', async (req, res) => {
+    try {
+      const schema = z.object({
+        profileId: z.enum(['personal', 'work']),
+        prompt: z.string().min(1),
+        meetingId: z.string().optional(),
+        confidentiality: z.enum(['normal', 'restricted', 'local_only']).optional(),
+        attachments: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              mimeType: z.string(),
+              dataBase64: z.string().min(1),
+            })
+          )
+          .optional(),
+      });
+      const body = schema.parse(req.body);
+      const dashboard = await generateVisualDashboard({
+        vault,
+        profileId: body.profileId,
+        prompt: body.prompt,
+        meetingId: body.meetingId,
+        attachments: body.attachments,
+        confidentiality: body.confidentiality,
+      });
+      res.status(201).json({ dashboard });
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.delete('/dashboards/:id', (req, res) => {
+    res.json({ deleted: vault.deleteDashboard(String(req.params.id)) });
   });
 
   return router;

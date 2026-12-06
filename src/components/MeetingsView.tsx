@@ -16,8 +16,13 @@ import {
   RefreshCw,
   Lock,
   Users,
+  Download,
+  Printer,
+  BarChart3,
+  Lightbulb,
 } from 'lucide-react';
 import { apiFetch, buildWsUrl } from '../lib/api';
+import { downloadTextFile } from '../lib/files';
 import { MarkdownText } from './MarkdownText';
 import {
   arrayBufferToBase64,
@@ -35,9 +40,10 @@ import type { ConfidentialityLevel, MeetingAudioSource, MeetingRecord, ProfileId
 interface MeetingsViewProps {
   profileId: ProfileId;
   onDataMutated: () => void;
+  onOpenStudio?: (subTab: 'dashboards' | 'brainstorms') => void;
 }
 
-export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
+export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: MeetingsViewProps) {
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
   const [selected, setSelected] = useState<MeetingRecord | null>(null);
 
@@ -61,6 +67,7 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
   const [manualNote, setManualNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [copiedAta, setCopiedAta] = useState(false);
+  const [studioBusy, setStudioBusy] = useState<'dashboard' | 'brainstorm' | null>(null);
 
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const fullRecorderRef = useRef<MediaRecorder | null>(null);
@@ -421,6 +428,71 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
     loadMeetings();
   }
 
+  async function handleGenerateFromMeeting(kind: 'dashboard' | 'brainstorm') {
+    if (!selected || studioBusy) return;
+    setError(null);
+    setStudioBusy(kind);
+    try {
+      if (kind === 'dashboard') {
+        await apiFetch('/dashboards/generate', {
+          method: 'POST',
+          body: JSON.stringify({
+            profileId,
+            meetingId: selected.id,
+            prompt: `Painel executivo da reunião "${selected.title}" com decisões, responsáveis, ações e riscos.`,
+            confidentiality: selected.confidentiality,
+          }),
+        });
+        onOpenStudio?.('dashboards');
+      } else {
+        await apiFetch('/brainstorms/generate', {
+          method: 'POST',
+          body: JSON.stringify({
+            profileId,
+            meetingId: selected.id,
+            topic: `Desdobramentos e ideias para: ${selected.title}`,
+            goal: 'Explorar soluções, próximos passos e oportunidades levantadas na reunião.',
+            confidentiality: selected.confidentiality,
+          }),
+        });
+        onOpenStudio?.('brainstorms');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao gerar no Estúdio.');
+    } finally {
+      setStudioBusy(null);
+    }
+  }
+
+  function exportMeetingPdf(m: MeetingRecord) {
+    const win = window.open('', '_blank', 'width=900,height=720');
+    if (!win) return;
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const decisionsHtml = m.decisions.length
+      ? `<h2>Decisões Aprovadas</h2><ul>${m.decisions.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`
+      : '';
+    const actionsHtml = m.detectedActions.length
+      ? `<h2>Ações & Responsabilidades</h2><ul>${m.detectedActions
+          .map((a) => `<li><strong>[${esc(a.type)}]</strong> ${esc(a.title)} — ${esc(a.details)}</li>`)
+          .join('')}</ul>`
+      : '';
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(m.title)}</title>
+      <style>body{font-family:Inter,system-ui,sans-serif;padding:36px;color:#0f172a;line-height:1.55}
+      h1{margin:0 0 4px;font-size:22px} .meta{color:#64748b;font-size:12px;margin-bottom:20px}
+      h2{font-size:15px;margin-top:20px;border-bottom:1px solid #e2e8f0;padding-bottom:4px}
+      pre{white-space:pre-wrap;font-family:inherit;font-size:13px;background:#f8fafc;padding:14px;border-radius:8px;border:1px solid #e2e8f0}
+      ul{font-size:13px;padding-left:20px} @media print{body{padding:16px}}</style></head><body>
+      <h1>${esc(m.title)}</h1>
+      <div class="meta">Ata gerada pela AURA · ${new Date(m.startedAt).toLocaleString('pt-BR')}</div>
+      ${decisionsHtml}
+      ${actionsHtml}
+      <h2>Ata Executiva</h2>
+      <pre>${esc(m.executiveSummary || 'Sem resumo executivo.')}</pre>
+      <script>window.onload=()=>window.print();</script></body></html>`);
+    win.document.close();
+  }
+
   function formatDuration(sec: number) {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -729,23 +801,73 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
                 </div>
               )}
 
+              {/* Approved Decisions Cards */}
+              {selected.decisions.length > 0 && (
+                <div className="bg-[#111622] border border-emerald-500/25 rounded-2xl p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Decisões Aprovadas ({selected.decisions.length})
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {selected.decisions.map((dec, idx) => (
+                      <div key={idx} className="p-3 rounded-xl bg-[#090B10] border border-emerald-500/20 text-xs text-slate-200 flex items-start gap-2">
+                        <span className="text-emerald-400 font-mono text-[11px] mt-0.5">#{idx + 1}</span>
+                        <span className="leading-relaxed">{dec}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Executive Summary (Ata) */}
               {selected.executiveSummary && (
                 <div className="bg-[#111622] border border-indigo-400/25 rounded-2xl p-5 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
                       <FileText className="w-4 h-4 text-cyan-400" /> Ata Executiva
                     </h3>
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(selected.executiveSummary);
-                        setCopiedAta(true);
-                        setTimeout(() => setCopiedAta(false), 2000);
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" /> {copiedAta ? 'Copiada!' : 'Copiar Ata'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        onClick={() => handleGenerateFromMeeting('dashboard')}
+                        disabled={studioBusy !== null}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs text-cyan-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" /> {studioBusy === 'dashboard' ? 'Gerando...' : 'Gerar Painel'}
+                      </button>
+                      <button
+                        onClick={() => handleGenerateFromMeeting('brainstorm')}
+                        disabled={studioBusy !== null}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-xs text-indigo-200 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Lightbulb className="w-3.5 h-3.5" /> {studioBusy === 'brainstorm' ? 'Gerando...' : 'Brainstorming'}
+                      </button>
+                      <button
+                        onClick={() =>
+                          downloadTextFile(
+                            `${selected.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}.md`,
+                            `# ${selected.title}\n\n${selected.executiveSummary}`
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" /> .md
+                      </button>
+                      <button
+                        onClick={() => exportMeetingPdf(selected)}
+                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> PDF
+                      </button>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(selected.executiveSummary);
+                          setCopiedAta(true);
+                          setTimeout(() => setCopiedAta(false), 2000);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-slate-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" /> {copiedAta ? 'Copiada!' : 'Copiar'}
+                      </button>
+                    </div>
                   </div>
                   <div className="text-xs text-slate-200 bg-[#090B10] p-4 rounded-xl border border-white/8">
                     <MarkdownText content={selected.executiveSummary} />

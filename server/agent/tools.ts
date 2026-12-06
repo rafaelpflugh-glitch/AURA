@@ -1,16 +1,33 @@
 import { Type, type FunctionDeclaration } from '@google/genai';
 import type { VaultDatabase } from '../db/vaultDb.js';
 import type { GoogleConnector } from '../connectors/googleConnector.js';
-import type { ConfidentialityLevel, ProfileId, TaskPriority, TaskStatus } from '../types.js';
+import {
+  generateBrainstormBoard,
+  generateVisualDashboard,
+  runWebResearch,
+} from '../studio/studio.js';
+import type {
+  ConfidentialityLevel,
+  GroundingSource,
+  ProfileId,
+  TaskPriority,
+  TaskStatus,
+} from '../types.js';
 
 export interface ToolContext {
   vault: VaultDatabase;
   google: GoogleConnector;
   profileId: ProfileId;
+  allowWebSearch?: boolean;
   onAction?: (action: { tool: string; summary: string }) => void;
+  onSources?: (sources: GroundingSource[]) => void;
 }
 
-export function getAgentToolDeclarations(vault: VaultDatabase, profileId: ProfileId): FunctionDeclaration[] {
+export function getAgentToolDeclarations(
+  vault: VaultDatabase,
+  profileId: ProfileId,
+  options?: { allowWebSearch?: boolean }
+): FunctionDeclaration[] {
   const baseTools: FunctionDeclaration[] = [
     {
       name: 'list_events',
@@ -196,7 +213,46 @@ export function getAgentToolDeclarations(vault: VaultDatabase, profileId: Profil
         },
       },
     },
+    {
+      name: 'create_brainstorm',
+      description: 'Gera e salva um quadro estruturado de Brainstorming com 6 a 8 ideias avaliadas (impacto, esforço, prós e contras).',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          topic: { type: Type.STRING, description: 'Tema central do brainstorming' },
+          goal: { type: Type.STRING, description: 'Objetivo ou restrição opcional' },
+          meetingId: { type: Type.STRING, description: 'ID de reunião opcional para contextualizar' },
+        },
+        required: ['topic'],
+      },
+    },
+    {
+      name: 'create_visual_dashboard',
+      description: 'Gera e salva um painel visual executivo com KPIs, gráficos de barras/linhas/pizza, tabela e linha do tempo na aba Estúdio.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          prompt: { type: Type.STRING, description: 'O que o painel deve analisar e visualizar' },
+          meetingId: { type: Type.STRING, description: 'ID de reunião opcional para focar no painel' },
+        },
+        required: ['prompt'],
+      },
+    },
   ];
+
+  if (options?.allowWebSearch) {
+    baseTools.push({
+      name: 'research_web',
+      description: 'Pesquisa dados atualizados na internet via Google Search e retorna síntese com fontes.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: { type: Type.STRING, description: 'Consulta de pesquisa clara e objetiva' },
+        },
+        required: ['query'],
+      },
+    });
+  }
 
   // Expose email tools ONLY if explicitly enabled for the active profile
   const connector = vault.getProfileConnector(profileId);
@@ -488,6 +544,55 @@ export async function executeAgentTool(
       );
       report(`Rascunho de e-mail criado`);
       return res;
+    }
+
+    case 'create_brainstorm': {
+      const board = await generateBrainstormBoard({
+        vault,
+        profileId,
+        topic: String(rawArgs.topic || 'Brainstorming'),
+        goal: typeof rawArgs.goal === 'string' ? rawArgs.goal : '',
+        meetingId: typeof rawArgs.meetingId === 'string' ? rawArgs.meetingId : undefined,
+      });
+      report(`💡 Brainstorming criado: "${board.title}"`);
+      return {
+        boardId: board.id,
+        title: board.title,
+        ideasCount: board.ideas.length,
+        summary: board.summary,
+      };
+    }
+
+    case 'create_visual_dashboard': {
+      const dashboard = await generateVisualDashboard({
+        vault,
+        profileId,
+        prompt: String(rawArgs.prompt || 'Resumo Executivo'),
+        meetingId: typeof rawArgs.meetingId === 'string' ? rawArgs.meetingId : undefined,
+      });
+      report(`📊 Painel gerado: "${dashboard.title}"`);
+      return {
+        dashboardId: dashboard.id,
+        title: dashboard.title,
+        widgetsCount: dashboard.widgets.length,
+        summary: dashboard.summary,
+      };
+    }
+
+    case 'research_web': {
+      if (!ctx.allowWebSearch) {
+        return { error: 'Pesquisa Web não está ativada nesta conversa.' };
+      }
+      const result = await runWebResearch({
+        vault,
+        profileId,
+        query: String(rawArgs.query || ''),
+      });
+      if (result.sources.length > 0) {
+        ctx.onSources?.(result.sources);
+      }
+      report(`🌐 Pesquisa Web concluída (${result.sources.length} fontes)`);
+      return result;
     }
 
     default:

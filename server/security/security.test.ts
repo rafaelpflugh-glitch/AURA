@@ -12,6 +12,7 @@ import {
 } from './crypto.js';
 import { PrivacyShield } from './privacyShield.js';
 import { VaultDatabase } from '../db/vaultDb.js';
+import { buildAttachmentParts } from '../studio/studio.js';
 
 const tempDirs: string[] = [];
 
@@ -179,5 +180,72 @@ describe('VaultDatabase Encryption, Local-Only Filtering & Calendar Logic', () =
     );
     assert.equal(afterWorkday.length, 0);
     vault.lock();
+  });
+
+  it('persists brainstorms and visual dashboards encrypted with local_only isolation', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+    await vault.setup('Mestra#2026');
+
+    vault.createBrainstorm({
+      profileId: 'work',
+      title: 'Ideias Públicas',
+      confidentiality: 'normal',
+      ideas: [],
+    });
+    vault.createBrainstorm({
+      profileId: 'work',
+      title: 'Ideia Secreta',
+      confidentiality: 'local_only',
+      ideas: [],
+    });
+    vault.createDashboard({
+      profileId: 'work',
+      title: 'Painel Público',
+      confidentiality: 'normal',
+      widgets: [{ id: 'w1', type: 'kpi', title: 'Receita', value: 'R$ 10k' }],
+    });
+    vault.createDashboard({
+      profileId: 'work',
+      title: 'Painel Local',
+      confidentiality: 'local_only',
+      widgets: [],
+    });
+
+    assert.equal(vault.listBrainstorms({ profileId: 'work', excludeLocalOnly: true }).length, 1);
+    assert.equal(vault.listBrainstorms({ profileId: 'work', excludeLocalOnly: false }).length, 2);
+    assert.equal(vault.listDashboards({ profileId: 'work', excludeLocalOnly: true }).length, 1);
+    assert.equal(vault.listDashboards({ profileId: 'work', excludeLocalOnly: false }).length, 2);
+
+    vault.lock();
+    const rawBytes = fs.readFileSync(path.join(dir, 'aura.vault.enc'));
+    assert.equal(rawBytes.includes(Buffer.from('Ideia Secreta', 'utf8')), false);
+    assert.equal(rawBytes.includes(Buffer.from('Painel Local', 'utf8')), false);
+  });
+});
+
+describe('Studio Attachment Processing', () => {
+  it('redacts PII in CSV text attachments and keeps binary PDF as inlineData', () => {
+    const shield = new PrivacyShield(true, ['Projeto Secreto']);
+    const map = new Map<string, string>();
+
+    const csvText = 'nome,email,cpf,projeto\nAna,ana@empresa.com,123.456.789-00,Projeto Secreto';
+    const pdfStub = Buffer.from('%PDF-1.4 stub').toString('base64');
+
+    const parts = buildAttachmentParts(
+      [
+        { name: 'dados.csv', mimeType: 'text/csv', dataBase64: Buffer.from(csvText, 'utf8').toString('base64') },
+        { name: 'contrato.pdf', mimeType: 'application/pdf', dataBase64: pdfStub },
+      ],
+      shield,
+      map
+    );
+
+    assert.equal(parts.length, 3);
+    const csvPartText = (parts[0] as { text: string }).text;
+    assert.ok(!csvPartText.includes('ana@empresa.com'));
+    assert.ok(!csvPartText.includes('123.456.789-00'));
+    assert.ok(!csvPartText.includes('Projeto Secreto'));
+    assert.equal((parts[1] as { inlineData: { mimeType: string } }).inlineData.mimeType, 'application/pdf');
   });
 });

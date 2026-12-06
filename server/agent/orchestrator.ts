@@ -3,7 +3,8 @@ import type { VaultDatabase } from '../db/vaultDb.js';
 import type { GoogleConnector } from '../connectors/googleConnector.js';
 import { PrivacyShield } from '../security/privacyShield.js';
 import { executeAgentTool, getAgentToolDeclarations } from './tools.js';
-import type { ChatMessage, ProfileId } from '../types.js';
+import { buildAttachmentParts } from '../studio/studio.js';
+import type { ChatMessage, FileAttachment, GroundingSource, ProfileId } from '../types.js';
 
 function toLocalDateStr(date: Date): string {
   const y = date.getFullYear();
@@ -100,6 +101,8 @@ export async function runAgentChat(opts: {
   modelOverride?: string;
   useHistory?: boolean;
   saveToConversation?: boolean;
+  enableWebSearch?: boolean;
+  attachments?: FileAttachment[];
 }): Promise<{ assistantMessage: ChatMessage; redactedCount: number }> {
   const {
     vault,
@@ -110,6 +113,8 @@ export async function runAgentChat(opts: {
     modelOverride,
     useHistory = true,
     saveToConversation = true,
+    enableWebSearch = false,
+    attachments = [],
   } = opts;
   const apiKey = vault.getSecret('gemini_api_key');
   if (!apiKey) {
@@ -130,14 +135,20 @@ export async function runAgentChat(opts: {
       parts: [{ text: masked }],
     };
   });
+  const attachmentParts = buildAttachmentParts(attachments, shield, redactionMap);
   contents.push({
     role: 'user',
-    parts: [{ text: shield.redactValue(userMessage, redactionMap).value }],
+    parts: [
+      ...attachmentParts,
+      { text: shield.redactValue(userMessage, redactionMap).value },
+    ],
   });
 
   const systemInstruction = buildExecutiveSystemInstruction(vault, profileId, shield, redactionMap);
-  const toolDeclarations = getAgentToolDeclarations(vault, profileId);
+  const toolDeclarations = getAgentToolDeclarations(vault, profileId, { allowWebSearch: enableWebSearch });
   const actionsTaken: Array<{ tool: string; summary: string }> = [];
+  const collectedSources: GroundingSource[] = [];
+  const seenSourceUris = new Set<string>();
 
   const ai = new GoogleGenAI({ apiKey });
 
@@ -171,7 +182,16 @@ export async function runAgentChat(opts: {
             vault,
             google,
             profileId,
+            allowWebSearch: enableWebSearch,
             onAction: (a) => actionsTaken.push(a),
+            onSources: (sources) => {
+              for (const s of sources) {
+                if (!seenSourceUris.has(s.uri)) {
+                  seenSourceUris.add(s.uri);
+                  collectedSources.push(s);
+                }
+              }
+            },
           });
         } catch (err) {
           result = { error: err instanceof Error ? err.message : String(err) };
@@ -197,10 +217,20 @@ export async function runAgentChat(opts: {
   }
 
   const unmaskedText = shield.unmask(finalText || 'Concluído.', redactionMap);
+  const savedUserText =
+    attachments.length > 0
+      ? `${userMessage}\n\n[Anexos: ${attachments.map((a) => a.name).join(', ')}]`
+      : userMessage;
   let assistantMessage: ChatMessage;
   if (saveToConversation) {
-    vault.addMessage(conversationId, 'user', userMessage);
-    assistantMessage = vault.addMessage(conversationId, 'assistant', unmaskedText, actionsTaken);
+    vault.addMessage(conversationId, 'user', savedUserText);
+    assistantMessage = vault.addMessage(
+      conversationId,
+      'assistant',
+      unmaskedText,
+      actionsTaken,
+      collectedSources
+    );
   } else {
     assistantMessage = {
       id: `ephemeral_${Date.now()}`,
@@ -208,6 +238,7 @@ export async function runAgentChat(opts: {
       role: 'assistant',
       content: unmaskedText,
       actionsTaken,
+      sources: collectedSources,
       createdAt: new Date().toISOString(),
     };
   }
