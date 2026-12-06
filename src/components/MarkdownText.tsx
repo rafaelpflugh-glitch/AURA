@@ -70,10 +70,10 @@ export function MarkdownText({ content, className = '' }: MarkdownTextProps) {
       const level = headingMatch[1].length;
       const cls =
         level === 1
-          ? 'text-base font-semibold text-white mt-2 mb-1'
+          ? 'text-lg font-semibold text-white mt-2.5 mb-1'
           : level === 2
-            ? 'text-sm font-semibold text-cyan-300 mt-2 mb-1'
-            : 'text-xs font-semibold uppercase tracking-wide text-indigo-300 mt-2 mb-1';
+            ? 'text-base font-semibold text-cyan-300 mt-2.5 mb-1'
+            : 'text-sm font-semibold uppercase tracking-wide text-indigo-300 mt-2 mb-1';
       blocks.push(
         <div key={i} className={cls}>
           {renderInline(headingMatch[2])}
@@ -144,5 +144,5 @@ export function MarkdownText({ content, className = '' }: MarkdownTextProps) {
     );
   }
 
-  return <div className={`space-y-2 ${className}`}>{blocks}</div>;
+  return <div className={`space-y-2 text-sm leading-relaxed ${className}`}>{blocks}</div>;
 }

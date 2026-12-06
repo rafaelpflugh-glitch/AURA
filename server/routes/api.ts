@@ -13,6 +13,10 @@ import {
   generateBrainstormBoard,
   generateVisualDashboard,
 } from '../studio/studio.js';
+import {
+  clearDigitalProductsDemo,
+  loadDigitalProductsDemo,
+} from '../studio/demoSeed.js';
 import type {
   ConfidentialityLevel,
   DetectedAction,
@@ -543,6 +547,7 @@ export function createApiRouter(opts: {
         title: z.string().min(1),
         audioSource: z.enum(['mic', 'room_mic', 'meeting_pc']).optional(),
         confidentiality: z.enum(['normal', 'restricted', 'local_only']).optional(),
+        meetingLens: z.enum(['general', 'brainstorm_products', 'executive', 'commercial']).optional(),
       });
       const meeting = vault.createMeeting(schema.parse(req.body));
       res.status(201).json({ meeting });
@@ -560,6 +565,7 @@ export function createApiRouter(opts: {
         mimeType: z.string().optional(),
         audioSource: z.enum(['mic', 'room_mic', 'meeting_pc']).optional(),
         confidentiality: z.enum(['normal', 'restricted', 'local_only']).optional(),
+        meetingLens: z.enum(['general', 'brainstorm_products', 'executive', 'commercial']).optional(),
         customFocus: z.string().optional(),
       });
       const body = schema.parse(req.body);
@@ -574,6 +580,7 @@ export function createApiRouter(opts: {
         title: body.title.trim(),
         audioSource: body.audioSource ?? 'mic',
         confidentiality: body.confidentiality ?? 'restricted',
+        meetingLens: body.meetingLens ?? 'general',
       });
       const mime = body.mimeType || 'audio/webm';
       vault.saveEncryptedAudio(meeting.id, buffer, mime);
@@ -732,6 +739,7 @@ export function createApiRouter(opts: {
           .optional(),
         postData: z
           .object({
+            meetingLens: z.enum(['general', 'brainstorm_products', 'executive', 'commercial']).optional(),
             participants: z.array(z.string()),
             topics: z.array(
               z.object({
@@ -824,6 +832,7 @@ export function createApiRouter(opts: {
 
       const nextPostData = {
         ...basePost,
+        meetingLens: basePost.meetingLens ?? meeting.postData.meetingLens ?? 'general',
         participants: nextParticipants,
         resolutions: nextResolutions,
         ideas: nextIdeas,
@@ -1191,6 +1200,75 @@ export function createApiRouter(opts: {
 
   router.delete('/dashboards/:id', (req, res) => {
     res.json({ deleted: vault.deleteDashboard(String(req.params.id)) });
+  });
+
+  // ---- Discreet Reminders ----
+  router.get('/reminders/upcoming', (_req, res) => {
+    const now = Date.now();
+    const minTs = now - 5 * 60_000;
+    const maxTs = now + 24 * 60 * 60_000;
+    const profiles: ProfileId[] = ['work', 'personal'];
+
+    const reminders: Array<{
+      id: string;
+      kind: 'event' | 'task';
+      profileId: ProfileId;
+      title: string;
+      at: string;
+      confidentiality: ConfidentialityLevel;
+    }> = [];
+
+    for (const pid of profiles) {
+      for (const ev of vault.listEvents({ profileId: pid })) {
+        const ts = Date.parse(ev.startAt);
+        if (!Number.isNaN(ts) && ts >= minTs && ts <= maxTs) {
+          reminders.push({
+            id: `ev:${ev.id}`,
+            kind: 'event',
+            profileId: pid,
+            title: ev.title,
+            at: ev.startAt,
+            confidentiality: ev.confidentiality,
+          });
+        }
+      }
+      for (const t of vault.listTasks({ profileId: pid })) {
+        if (t.status === 'done' || !t.dueAt) continue;
+        const ts = Date.parse(t.dueAt);
+        if (!Number.isNaN(ts) && ts >= minTs && ts <= maxTs) {
+          reminders.push({
+            id: `tsk:${t.id}`,
+            kind: 'task',
+            profileId: pid,
+            title: t.title,
+            at: t.dueAt,
+            confidentiality: t.confidentiality,
+          });
+        }
+      }
+    }
+
+    reminders.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    res.json({ reminders });
+  });
+
+  // ---- Presentation Demo Kit ----
+  router.post('/demo/load-digital-products', (req, res) => {
+    try {
+      const schema = z.object({
+        profileId: z.enum(['personal', 'work']),
+      });
+      const { profileId } = schema.parse(req.body ?? { profileId: 'work' });
+      const result = loadDigitalProductsDemo(vault, profileId);
+      res.json(result);
+    } catch (err) {
+      sendError(res, 400, err);
+    }
+  });
+
+  router.delete('/demo/clear', (req, res) => {
+    const profileId = parseProfile(req.query.profile);
+    res.json(clearDigitalProductsDemo(vault, profileId));
   });
 
   return router;

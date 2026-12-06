@@ -5,6 +5,10 @@
     color-scheme: dark;
   }
 
+  html {
+    font-size: 18px;
+  }
+
   body {
     background-color: #090b10;
     color: #e2e8f0;

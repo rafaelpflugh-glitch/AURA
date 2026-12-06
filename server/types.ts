@@ -112,7 +112,10 @@ export interface MeetingRisk {
   mitigation: string;
 }
 
+export type MeetingLens = 'general' | 'brainstorm_products' | 'executive' | 'commercial';
+
 export interface MeetingPostData {
+  meetingLens: MeetingLens;
   participants: string[];
   topics: MeetingTopic[];
   resolutions: MeetingResolution[];

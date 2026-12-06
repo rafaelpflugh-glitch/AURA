@@ -22,6 +22,7 @@ import type {
   DashboardWidget,
   GoogleTokens,
   GroundingSource,
+  MeetingLens,
   MeetingPostData,
   MeetingRecord,
   MemoryItem,
@@ -1046,7 +1047,13 @@ export class VaultDatabase {
   // ---- Meetings & Encrypted Audio ----
   private normalizePostData(raw: unknown): MeetingPostData {
     const parsed = raw && typeof raw === 'object' ? (raw as Partial<MeetingPostData>) : {};
+    const validLenses = new Set<MeetingLens>(['general', 'brainstorm_products', 'executive', 'commercial']);
+    const lens =
+      typeof parsed.meetingLens === 'string' && validLenses.has(parsed.meetingLens as MeetingLens)
+        ? (parsed.meetingLens as MeetingLens)
+        : 'general';
     return {
+      meetingLens: lens,
       participants: Array.isArray(parsed.participants) ? parsed.participants : [],
       topics: Array.isArray(parsed.topics) ? parsed.topics : [],
       resolutions: Array.isArray(parsed.resolutions) ? parsed.resolutions : [],
@@ -1111,18 +1118,23 @@ export class VaultDatabase {
     title: string;
     audioSource?: MeetingRecord['audioSource'];
     confidentiality?: ConfidentialityLevel;
+    meetingLens?: MeetingLens;
   }): MeetingRecord {
     const id = newId('mtg');
     const now = nowIso();
+    const initialPostData = this.normalizePostData({
+      meetingLens: input.meetingLens ?? 'general',
+    });
     this.run(
-      `INSERT INTO meetings (id, profile_id, title, status, audio_source, started_at, confidentiality, created_at, updated_at)
-       VALUES (?, ?, ?, 'recording', ?, ?, ?, ?, ?)`,
+      `INSERT INTO meetings (id, profile_id, title, status, audio_source, started_at, post_data_json, confidentiality, created_at, updated_at)
+       VALUES (?, ?, ?, 'recording', ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.profileId,
         input.title,
         input.audioSource ?? 'mic',
         now,
+        JSON.stringify(initialPostData),
         input.confidentiality ?? 'restricted',
         now,
         now,

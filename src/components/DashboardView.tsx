@@ -106,25 +106,25 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2.5">
           <button
             onClick={handleOrganizeDay}
             disabled={busy}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-slate-950 font-semibold text-xs flex items-center gap-2 hover:opacity-90 transition disabled:opacity-50 cursor-pointer"
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-slate-950 font-semibold text-sm flex items-center gap-2 hover:opacity-90 transition disabled:opacity-50 cursor-pointer"
           >
             <Wand2 className="w-4 h-4" />
             Organizar meu dia com IA
           </button>
           <button
             onClick={() => onNavigate('meetings')}
-            className="px-4 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 font-medium text-xs flex items-center gap-2 hover:bg-rose-500/25 transition cursor-pointer"
+            className="px-4 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 font-medium text-sm flex items-center gap-2 hover:bg-rose-500/25 transition cursor-pointer"
           >
             <Mic className="w-4 h-4" />
             Nova Reunião ao Vivo
           </button>
           <button
             onClick={() => onNavigate('studio')}
-            className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-slate-200 font-medium text-xs flex items-center gap-2 hover:bg-white/10 transition cursor-pointer"
+            className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-slate-200 font-medium text-sm flex items-center gap-2 hover:bg-white/10 transition cursor-pointer"
           >
             <BarChart3 className="w-4 h-4 text-cyan-400" />
             Estúdio & Painéis
@@ -172,18 +172,18 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
         </form>
 
         {cmdReply && (
-          <div className="p-3.5 rounded-xl bg-[#090B10] border border-indigo-500/25 text-xs text-slate-200 space-y-2 relative">
+          <div className="p-4 rounded-xl bg-[#090B10] border border-indigo-500/25 text-sm text-slate-200 space-y-2.5 relative">
             <button
               onClick={() => setCmdReply(null)}
               title="Fechar resposta"
               className="absolute top-3 right-3 p-1 rounded-lg text-slate-500 hover:text-white hover:bg-white/5 cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
             {cmdActions.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pr-6">
+              <div className="flex flex-wrap gap-2 pr-7">
                 {cmdActions.map((a, i) => (
-                  <span key={i} className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  <span key={i} className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                     ✓ {a.summary}
                   </span>
                 ))}
@@ -197,14 +197,14 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-[#111622] border border-white/8 rounded-2xl p-4">
-          <div className="text-xs text-slate-400 flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-cyan-400" /> Compromissos Hoje
+          <div className="text-sm text-slate-400 flex items-center gap-1.5">
+            <Calendar className="w-4 h-4 text-cyan-400" /> Compromissos Hoje
           </div>
           <div className="text-2xl font-semibold text-white mt-1">{data?.stats.todayEventsCount ?? 0}</div>
         </div>
         <div className="bg-[#111622] border border-white/8 rounded-2xl p-4">
-          <div className="text-xs text-slate-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" /> Tarefas Abertas
+          <div className="text-sm text-slate-400 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-indigo-400" /> Tarefas Abertas
           </div>
           <div className="text-2xl font-semibold text-white mt-1">
             {data?.stats.openTasksCount ?? 0}
@@ -216,14 +216,14 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
           </div>
         </div>
         <div className="bg-[#111622] border border-white/8 rounded-2xl p-4">
-          <div className="text-xs text-slate-400 flex items-center gap-1.5">
-            <Mic className="w-3.5 h-3.5 text-rose-400" /> Reuniões Gravadas
+          <div className="text-sm text-slate-400 flex items-center gap-1.5">
+            <Mic className="w-4 h-4 text-rose-400" /> Reuniões Gravadas
           </div>
           <div className="text-2xl font-semibold text-white mt-1">{data?.stats.meetingsCount ?? 0}</div>
         </div>
         <div className="bg-[#111622] border border-white/8 rounded-2xl p-4">
-          <div className="text-xs text-slate-400 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" /> Escudo de Sigilo
+          <div className="text-sm text-slate-400 flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" /> Escudo de Sigilo
           </div>
           <div className="text-sm font-semibold text-emerald-300 mt-2">
             {data?.stats.privacyShieldEnabled ? 'AES-256 + Redação Ativa' : 'AES-256 (Redação Off)'}

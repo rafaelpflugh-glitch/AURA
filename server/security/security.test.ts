@@ -13,7 +13,8 @@ import {
 import { PrivacyShield } from './privacyShield.js';
 import { VaultDatabase } from '../db/vaultDb.js';
 import { buildAttachmentParts } from '../studio/studio.js';
-import { reprocessMeeting, transcribeFullMeetingAudio } from '../meeting/copilot.js';
+import { clearDigitalProductsDemo, DEMO_PREFIX, loadDigitalProductsDemo } from '../studio/demoSeed.js';
+import { reprocessMeeting, safeParseJson, transcribeFullMeetingAudio } from '../meeting/copilot.js';
 
 const tempDirs: string[] = [];
 
@@ -355,6 +356,53 @@ describe('Post-Meeting Vault & Privacy', () => {
         }),
       /Local-Only/i
     );
+    vault.lock();
+  });
+
+  it('parses raw and fenced JSON safely with fallback via safeParseJson', () => {
+    const plain = safeParseJson<{ ok: boolean }>('{"ok":true}', { ok: false });
+    assert.equal(plain.ok, true);
+
+    const fenced = safeParseJson<{ items: number[] }>('```json\n{"items":[1,2]}\n```', { items: [] });
+    assert.deepEqual(fenced.items, [1, 2]);
+
+    const malformed = safeParseJson<{ fallback: string }>('not-valid-json {', { fallback: 'safe' });
+    assert.equal(malformed.fallback, 'safe');
+  });
+
+  it('persists meetingLens and manages [DEMO] dataset without deleting real data', async () => {
+    const dir = makeTempDir();
+    const vault = new VaultDatabase(dir);
+    await vault.setup('Mestra#2026');
+
+    const realMeeting = vault.createMeeting({
+      profileId: 'work',
+      title: 'Reunião Real da Empresa',
+      meetingLens: 'brainstorm_products',
+    });
+    assert.equal(realMeeting.postData.meetingLens, 'brainstorm_products');
+
+    const firstDemo = loadDigitalProductsDemo(vault, 'work');
+    assert.equal(firstDemo.alreadyLoaded, false);
+
+    // Idempotent second call must not duplicate [DEMO] records
+    const secondDemo = loadDigitalProductsDemo(vault, 'work');
+    assert.equal(secondDemo.alreadyLoaded, true);
+    assert.equal(secondDemo.meetingId, firstDemo.meetingId);
+
+    assert.equal(vault.listMeetings({ profileId: 'work' }).length, 2);
+    assert.equal(vault.listDashboards({ profileId: 'work' }).length, 1);
+    assert.equal(vault.listBrainstorms({ profileId: 'work' }).length, 1);
+
+    const cleared = clearDigitalProductsDemo(vault, 'work');
+    assert.equal(cleared.deletedMeetings, 1);
+    assert.equal(cleared.deletedDashboards, 1);
+    assert.equal(cleared.deletedBrainstorms, 1);
+
+    const remainingMeetings = vault.listMeetings({ profileId: 'work' });
+    assert.equal(remainingMeetings.length, 1);
+    assert.equal(remainingMeetings[0].title, 'Reunião Real da Empresa');
+    assert.equal(remainingMeetings[0].title.startsWith(DEMO_PREFIX), false);
     vault.lock();
   });
 });

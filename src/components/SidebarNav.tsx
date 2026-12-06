@@ -48,15 +48,15 @@ export function SidebarNav({
   return (
     <>
       {/* Desktop Left Sidebar */}
-      <aside className="hidden md:flex md:flex-col md:w-64 bg-[#0D1018] border-r border-white/8 p-4 shrink-0 justify-between">
+      <aside className="hidden md:flex md:flex-col md:w-72 bg-[#0D1018] border-r border-white/8 p-4 shrink-0 justify-between">
         <div className="space-y-5">
           {/* Brand */}
           <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-2.5">
-              <AuraLogo size={36} className="shadow-lg shadow-indigo-500/20 rounded-xl" />
+            <div className="flex items-center gap-3">
+              <AuraLogo size={40} className="shadow-lg shadow-indigo-500/20 rounded-xl" />
               <div>
-                <div className="text-sm font-semibold text-white tracking-wide">AURA</div>
-                <div className="text-[11px] text-slate-400">Secretária & Copiloto</div>
+                <div className="text-base font-semibold text-white tracking-wide">AURA</div>
+                <div className="text-xs text-slate-400">Secretária & Copiloto</div>
               </div>
             </div>
             <button
@@ -64,7 +64,7 @@ export function SidebarNav({
               title="Trancar cofre imediatamente"
               className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition cursor-pointer"
             >
-              <Lock className="w-4 h-4" />
+              <Lock className="w-5 h-5" />
             </button>
           </div>
 
@@ -72,24 +72,24 @@ export function SidebarNav({
           <div className="bg-[#090B10] p-1 rounded-xl border border-white/8 grid grid-cols-2 gap-1">
             <button
               onClick={() => onProfileChange('work')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-sm font-medium transition cursor-pointer ${
                 profileId === 'work'
                   ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Briefcase className="w-3.5 h-3.5" />
+              <Briefcase className="w-4 h-4" />
               Trabalho
             </button>
             <button
               onClick={() => onProfileChange('personal')}
-              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-medium transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-sm font-medium transition cursor-pointer ${
                 profileId === 'personal'
                   ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <User className="w-3.5 h-3.5" />
+              <User className="w-4 h-4" />
               Pessoal
             </button>
           </div>
@@ -103,13 +103,13 @@ export function SidebarNav({
                 <button
                   key={item.id}
                   onClick={() => onTabChange(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
                     active
                       ? 'bg-indigo-500/15 text-white border border-indigo-400/25'
                       : 'text-slate-400 hover:text-slate-100 hover:bg-white/5 border border-transparent'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${active ? 'text-cyan-400' : ''}`} />
+                  <Icon className={`w-5 h-5 ${active ? 'text-cyan-400' : ''}`} />
                   {item.label}
                 </button>
               );
@@ -122,13 +122,13 @@ export function SidebarNav({
           <button
             onClick={onOpenVoice}
             title="Chamar AURA por voz (Alt+A)"
-            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 text-slate-950 font-semibold text-xs flex items-center justify-between shadow-lg shadow-cyan-500/15 hover:opacity-95 transition cursor-pointer"
+            className="w-full py-3 px-3.5 rounded-xl bg-gradient-to-r from-indigo-500 via-cyan-400 to-emerald-400 text-slate-950 font-semibold text-sm flex items-center justify-between shadow-lg shadow-cyan-500/15 hover:opacity-95 transition cursor-pointer"
           >
             <span className="flex items-center gap-2">
               <Mic className="w-4 h-4" />
               Chamar AURA (Voz)
             </span>
-            <kbd className="px-1.5 py-0.5 rounded bg-slate-950/20 text-[10px] font-mono">Alt+A</kbd>
+            <kbd className="px-1.5 py-0.5 rounded bg-slate-950/20 text-[11px] font-mono">Alt+A</kbd>
           </button>
 
           <div className="p-3 rounded-xl bg-[#090B10] border border-white/8 text-xs">
@@ -180,7 +180,7 @@ export function SidebarNav({
       </header>
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-[#0D1018]/95 backdrop-blur-xl border-t border-white/10 z-30 flex justify-around py-1.5 px-1">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-[#0D1018]/95 backdrop-blur-xl border-t border-white/10 z-30 flex justify-around py-2 px-1">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -188,11 +188,11 @@ export function SidebarNav({
             <button
               key={item.id}
               onClick={() => onTabChange(item.id)}
-              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[10px] font-medium ${
+              className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[11px] font-medium ${
                 active ? 'text-cyan-400' : 'text-slate-400'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-5 h-5" />
               <span>{item.shortLabel}</span>
             </button>
           );

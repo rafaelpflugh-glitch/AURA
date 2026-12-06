@@ -31,6 +31,8 @@ import {
   CheckCheck,
   ListChecks,
   X,
+  Presentation,
+  ShieldCheck,
 } from 'lucide-react';
 import { apiFetch, buildWsUrl } from '../lib/api';
 import { downloadTextFile } from '../lib/files';
@@ -49,12 +51,31 @@ import {
 import type {
   ConfidentialityLevel,
   MeetingAudioSource,
+  MeetingLens,
   MeetingPostData,
   MeetingRecord,
   MeetingResolution,
   ProfileId,
   TranscriptSegment,
 } from '../types';
+
+function createAudioRecorder(stream: MediaStream, mimeType: string): MediaRecorder {
+  const opts: MediaRecorderOptions = mimeType
+    ? { mimeType, audioBitsPerSecond: 32_000 }
+    : { audioBitsPerSecond: 32_000 };
+  try {
+    return new MediaRecorder(stream, opts);
+  } catch {
+    return new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  }
+}
+
+const MEETING_LENS_OPTIONS: Array<{ id: MeetingLens; label: string }> = [
+  { id: 'brainstorm_products', label: 'Brainstorming Produtos Digitais' },
+  { id: 'executive', label: 'Executiva' },
+  { id: 'commercial', label: 'Comercial' },
+  { id: 'general', label: 'Geral' },
+];
 
 interface MeetingsViewProps {
   profileId: ProfileId;
@@ -76,6 +97,8 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
   const [confidentiality, setConfidentiality] = useState<ConfidentialityLevel>(
     profileId === 'work' ? 'restricted' : 'normal'
   );
+  const [meetingLens, setMeetingLens] = useState<MeetingLens>('brainstorm_products');
+  const [demoBusy, setDemoBusy] = useState(false);
   const [showAudioOptions, setShowAudioOptions] = useState(false);
 
   // Live recording state
@@ -198,6 +221,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
       });
       setSelected(res.meeting);
       setMeetings((prev) => prev.map((m) => (m.id === res.meeting.id ? res.meeting : m)));
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha na análise ao vivo.');
     } finally {
@@ -208,7 +232,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
   function startChunkCycle(meetingId: string, stream: MediaStream, mimeType: string) {
     const startSingleSlice = () => {
       if (!activeStreamRef.current) return;
-      const sliceRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const sliceRecorder = createAudioRecorder(stream, mimeType);
       const parts: Blob[] = [];
       sliceRecorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) parts.push(ev.data);
@@ -280,6 +304,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
           title: meetingTitle,
           audioSource,
           confidentiality,
+          meetingLens,
         }),
       });
 
@@ -297,7 +322,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
           : '';
 
       fullChunksRef.current = [];
-      const fullRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const fullRecorder = createAudioRecorder(stream, mimeType);
       fullRecorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) fullChunksRef.current.push(ev.data);
       };
@@ -535,6 +560,7 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
           mimeType: file.type || 'audio/mp3',
           audioSource,
           confidentiality,
+          meetingLens,
         }),
       });
       updateSelectedAndList(res.meeting);
@@ -680,6 +706,42 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
     }
   }
 
+  async function handleLoadDemo() {
+    if (demoBusy) return;
+    setError(null);
+    setDemoBusy(true);
+    try {
+      const res = await apiFetch<{ meetingId: string }>('/demo/load-digital-products', {
+        method: 'POST',
+        body: JSON.stringify({ profileId }),
+      });
+      await loadMeetings(res.meetingId);
+      setPostTab('ata');
+      setEditingAta(false);
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar dados de demonstração.');
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
+  async function handleClearDemo() {
+    if (demoBusy) return;
+    setError(null);
+    setDemoBusy(true);
+    try {
+      await apiFetch(`/demo/clear?profile=${profileId}`, { method: 'DELETE' });
+      if (selected?.title.startsWith('[DEMO]')) setSelected(null);
+      await loadMeetings();
+      onDataMutated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao limpar dados de demonstração.');
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
   function exportMeetingPdf(m: MeetingRecord) {
     const win = window.open('', '_blank', 'width=940,height=760');
     if (!win) return;
@@ -771,12 +833,40 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
               Escuta, grava criptografado (AES-256), sugere argumentos em tempo real e gera Ata Executiva.
             </p>
           </div>
-          {recordingId && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-              GRAVANDO • {formatDuration(elapsedSec)}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {recordingId ? (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                GRAVANDO • {formatDuration(elapsedSec)}
+              </div>
+            ) : (
+              <>
+                <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px]">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Escudo Ativo · Áudio 32kbps (~60 min)
+                </span>
+                {meetings.some((m) => m.title.startsWith('[DEMO]')) ? (
+                  <button
+                    type="button"
+                    onClick={handleClearDemo}
+                    disabled={demoBusy}
+                    className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/15 border border-white/10 hover:border-rose-500/30 text-[11px] text-slate-300 hover:text-rose-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> {demoBusy ? 'Limpando...' : 'Limpar Demo'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleLoadDemo}
+                    disabled={demoBusy}
+                    className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-[11px] font-medium text-cyan-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    title="Carregar reunião, painel e brainstorming de demonstração ([DEMO]) para apresentação"
+                  >
+                    <Presentation className="w-3.5 h-3.5" /> {demoBusy ? 'Carregando...' : 'Carregar Demo'}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
         {!recordingId ? (
@@ -845,6 +935,25 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
                 <Upload className="w-3.5 h-3.5 shrink-0" />
                 {importingAudio ? 'Transcrevendo...' : 'Importar Áudio'}
               </button>
+            </div>
+
+            {/* Specialized Meeting Lens Selector */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-500 mr-1">Lente da IA:</span>
+              {MEETING_LENS_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMeetingLens(opt.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] border transition cursor-pointer ${
+                    meetingLens === opt.id
+                      ? 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200 font-medium'
+                      : 'bg-[#090B10] border-white/8 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
             {/* Progressive Disclosure Toggle */}
@@ -965,8 +1074,16 @@ export function MeetingsView({ profileId, onDataMutated, onOpenStudio }: Meeting
         )}
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-            {error}
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="text-rose-400 hover:text-rose-200 p-0.5 cursor-pointer shrink-0"
+              title="Fechar aviso"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
       </div>

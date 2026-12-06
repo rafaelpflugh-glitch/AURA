@@ -41,8 +41,15 @@ interface StudioViewProps {
 
 const DASHBOARD_PRESETS = [
   'Resumo executivo da semana: compromissos, tarefas e decisões',
+  'Comparativo de oportunidades, viabilidade e ROI para novos produtos digitais',
   'Painel de gargalos: tarefas atrasadas, prioridades e carga de tempo',
   'Analisar arquivo anexado e montar indicadores e gráficos',
+];
+
+const BRAINSTORM_PRESETS = [
+  'Novos produtos digitais B2B/SaaS aproveitando nossa base e expertise atual',
+  'Modelos de receita recorrente, assinaturas e monetização digital',
+  'MVPs enxutos de alto impacto para validar com clientes em 30 dias',
 ];
 
 export function StudioView({ profileId, initialSubTab = 'dashboards', onDataMutated }: StudioViewProps) {
@@ -126,9 +133,10 @@ export function StudioView({ profileId, initialSubTab = 'dashboards', onDataMuta
     if (selectedDash?.id === id) setSelectedDash(null);
   }
 
-  async function handleGenerateBrainstorm(e: FormEvent) {
-    e.preventDefault();
-    if (!brainTopic.trim() || brainBusy) return;
+  async function handleGenerateBrainstorm(e?: FormEvent, overrideTopic?: string) {
+    e?.preventDefault();
+    const topic = (overrideTopic ?? brainTopic).trim();
+    if (!topic || brainBusy) return;
     setError(null);
     setBrainBusy(true);
     try {
@@ -136,7 +144,7 @@ export function StudioView({ profileId, initialSubTab = 'dashboards', onDataMuta
         method: 'POST',
         body: JSON.stringify({
           profileId,
-          topic: brainTopic.trim(),
+          topic,
           goal: brainGoal.trim(),
           attachments: brainFiles,
           confidentiality: brainConf,
@@ -433,7 +441,7 @@ export function StudioView({ profileId, initialSubTab = 'dashboards', onDataMuta
       ) : (
         <div className="space-y-5">
           {/* Brainstorm Generator */}
-          <form onSubmit={handleGenerateBrainstorm} className="bg-[#111622] border border-white/10 rounded-2xl p-4 space-y-3">
+          <form onSubmit={(e) => handleGenerateBrainstorm(e)} className="bg-[#111622] border border-white/10 rounded-2xl p-4 space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
               <input
                 value={brainTopic}
@@ -487,6 +495,19 @@ export function StudioView({ profileId, initialSubTab = 'dashboards', onDataMuta
                 ))}
               </div>
             )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {BRAINSTORM_PRESETS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => handleGenerateBrainstorm(undefined, p)}
+                  className="px-2.5 py-1 rounded-lg bg-[#090B10] border border-white/8 hover:border-cyan-500/40 text-[11px] text-slate-300 cursor-pointer"
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
           </form>
 
           {/* Saved Boards + Active Board */}

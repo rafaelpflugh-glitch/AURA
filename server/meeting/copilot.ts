@@ -6,6 +6,7 @@ import type {
   CopilotSuggestion,
   DetectedAction,
   MeetingIdea,
+  MeetingLens,
   MeetingPostData,
   MeetingRecord,
   MeetingResolution,
@@ -13,6 +14,36 @@ import type {
   MeetingTopic,
   TranscriptSegment,
 } from '../types.js';
+
+export function safeParseJson<T>(raw: string | undefined, fallback: T): T {
+  if (!raw || !raw.trim()) return fallback;
+  let cleaned = raw.trim();
+  const fenceMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenceMatch && fenceMatch[1]) {
+    cleaned = fenceMatch[1].trim();
+  }
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function getLensPromptGuidance(lens: MeetingLens | undefined): string {
+  switch (lens) {
+    case 'brainstorm_products':
+      return [
+        'Lente Especializada Ativa: BRAINSTORMING DE NOVOS PRODUTOS DIGITAIS & NEGÓCIOS DIGITAIS.',
+        'Priorize detectar: dores do mercado/ICP, proposta de valor digital, modelos de receita e monetização (SaaS, assinatura, freemium, B2B/B2C, marketplace, diagnóstico pago, API/white-label), hipóteses de MVP enxuto em 30 dias, diferenciais competitivos, viabilidade técnica e riscos comerciais/operacionais.',
+      ].join(' ');
+    case 'executive':
+      return 'Lente Especializada Ativa: REUNIÃO EXECUTIVA. Priorize metas, KPIs, orçamento, aprovações estratégicas, governança, prazos e responsáveis.';
+    case 'commercial':
+      return 'Lente Especializada Ativa: REUNIÃO COMERCIAL. Priorize necessidades do cliente, objeções, precificação, escopo de proposta e próximos passos de fechamento.';
+    default:
+      return 'Lente Geral: extraia fatos, decisões, ideias, riscos e próximos passos com clareza executiva.';
+  }
+}
 
 interface ChunkAnalysisOutput {
   segments: Array<{ speaker: string; text: string }>;
@@ -106,10 +137,11 @@ export async function analyzeMeetingChunk(opts: {
   const promptText = [
     `Você é AURA, copiloto executiva silenciosa acompanhando a reunião "${meeting.title}".`,
     `Data/hora atual: ${new Date().toISOString()}.`,
+    getLensPromptGuidance(meeting.postData?.meetingLens),
     roomHint,
     `Analise o novo trecho de áudio (e/ou texto complementar) em Português do Brasil.`,
     `1. Transcreva fielmente as falas novas identificando o interlocutor quando possível (ex: Participante 1, Você, etc.). Se não houver fala inteligível no trecho, retorne segments vazio.`,
-    `2. Gere de 0 a 2 sugestões estratégicas curtas e inteligentes (category: question = pergunta perspicaz para fazer, insight = oportunidade/síntese, alert = risco/contradição/prazo irreal, suggested_reply = resposta recomendada).`,
+    `2. Gere de 0 a 2 sugestões estratégicas curtas e inteligentes (category: question = pergunta perspicaz para fazer, insight = oportunidade/síntese/modelo de negócio, alert = risco/contradição/prazo irreal, suggested_reply = resposta recomendada).`,
     `3. Extraia eventuais compromissos, tarefas ou notas combinadas (detectedActions).`,
     maskedContext ? `\nContexto recente da reunião:\n${maskedContext}` : '',
     extraText ? `\nTexto adicional capturado:\n${shield.redactValue(extraText, redactionMap).value}` : '',
@@ -174,7 +206,11 @@ export async function analyzeMeetingChunk(opts: {
     },
   });
 
-  const parsed = JSON.parse(response.text || '{}') as ChunkAnalysisOutput;
+  const parsed = safeParseJson<ChunkAnalysisOutput>(response.text, {
+    segments: [],
+    suggestions: [],
+    detectedActions: [],
+  });
   const now = new Date().toISOString();
 
   const newSegments: TranscriptSegment[] = (parsed.segments || [])
@@ -308,7 +344,10 @@ export async function transcribeFullMeetingAudio(opts: {
     },
   });
 
-  const parsed = JSON.parse(response.text || '{}') as FullTranscriptionOutput;
+  const parsed = safeParseJson<FullTranscriptionOutput>(response.text, {
+    participants: [],
+    segments: [],
+  });
   const rawSegments = Array.isArray(parsed.segments) ? parsed.segments : [];
   const baseTs = Date.now();
   const segments: TranscriptSegment[] = rawSegments
@@ -381,6 +420,7 @@ async function synthesizeStructuredPostMeeting(opts: {
             text: [
               `Você é um secretário executivo sênior. Faça o tratamento e filtragem completa da reunião "${maskedTitle}" em Português do Brasil.`,
               `Data da reunião: ${meeting.startedAt}`,
+              getLensPromptGuidance(meeting.postData?.meetingLens),
               maskedParticipants ? `Participantes conhecidos: ${maskedParticipants}` : '',
               maskedFocus ? `Foco especial solicitado pelo usuário: ${maskedFocus}` : '',
               `Produza um resultado rigoroso, factual e acionável:`,
@@ -487,7 +527,15 @@ async function synthesizeStructuredPostMeeting(opts: {
     },
   });
 
-  const parsed = JSON.parse(response.text || '{}') as FinalSummaryOutput;
+  const parsed = safeParseJson<FinalSummaryOutput>(response.text, {
+    executiveSummaryMarkdown: '',
+    participants: knownParticipants,
+    topics: [],
+    resolutions: [],
+    ideas: [],
+    risks: [],
+    actionItems: [],
+  });
   const validTypes = new Set(['event', 'task', 'note']);
   const validLevels = new Set(['high', 'medium', 'low']);
   const validResStatuses = new Set(['approved', 'pending', 'revisit']);
@@ -569,6 +617,7 @@ async function synthesizeStructuredPostMeeting(opts: {
     decisions,
     detectedActions: [...meeting.detectedActions, ...extraActions],
     postData: {
+      meetingLens: meeting.postData?.meetingLens ?? 'general',
       participants,
       topics,
       resolutions,

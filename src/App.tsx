@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Search, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { apiFetch, setOnVaultLocked } from './lib/api';
+import { applyUiScale, getSavedUiScale, type UiScale } from './lib/uiScale';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { SidebarNav, type NavTab } from './components/SidebarNav';
 import { VoiceSummonOrb } from './components/VoiceSummonOrb';
@@ -12,6 +13,7 @@ import { WorkspaceView } from './components/WorkspaceView';
 import { SettingsView } from './components/SettingsView';
 import { StudioView } from './components/StudioView';
 import { CommandPalette } from './components/CommandPalette';
+import { ReminderCenter } from './components/ReminderCenter';
 import type { AppSettings, DashboardData, ProfileId } from './types';
 
 const TAB_TITLES: Record<NavTab, string> = {
@@ -36,6 +38,12 @@ export default function App() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [uiScale, setUiScale] = useState<UiScale>(() => {
+    const saved = getSavedUiScale();
+    applyUiScale(saved);
+    return saved;
+  });
+  const [reminderTick, setReminderTick] = useState(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -68,6 +76,7 @@ export default function App() {
       ]);
       setSettings(sRes.settings);
       setDashboard(dRes);
+      setReminderTick((n) => n + 1);
     } catch {
       // 423 triggers lock handler
     }
@@ -141,12 +150,12 @@ export default function App() {
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Desktop Product Top Bar */}
-        <div className="hidden md:flex items-center justify-between px-6 py-3 border-b border-white/[0.06] bg-[#090B10]/70 backdrop-blur-md sticky top-0 z-20">
-          <div className="flex items-center gap-2.5">
-            <span className="text-xs font-semibold text-slate-200">{TAB_TITLES[activeTab]}</span>
+        {/* Product Top Bar (PC & Mobile) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2.5 border-b border-white/[0.06] bg-[#090B10]/80 backdrop-blur-md sticky top-0 z-20">
+          <div className="hidden md:flex items-center gap-2.5">
+            <span className="text-sm font-semibold text-slate-200">{TAB_TITLES[activeTab]}</span>
             <span
-              className={`text-[11px] px-2 py-0.5 rounded-full border ${
+              className={`text-xs px-2.5 py-0.5 rounded-full border ${
                 profileId === 'work'
                   ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
                   : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
@@ -156,19 +165,55 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 md:gap-3 ml-auto">
+            {/* Font & Icon Size Selector */}
+            <div
+              className="flex items-center bg-[#111622] border border-white/10 rounded-xl p-0.5 text-[11px]"
+              title="Tamanho das fontes e ícones"
+            >
+              {(
+                [
+                  { id: 'compact', label: 'A-' },
+                  { id: 'comfortable', label: 'A' },
+                  { id: 'large', label: 'A+' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setUiScale(opt.id);
+                    applyUiScale(opt.id);
+                  }}
+                  className={`px-2 py-1 rounded-lg font-semibold cursor-pointer transition ${
+                    uiScale === opt.id
+                      ? 'bg-indigo-500/25 text-cyan-300'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <ReminderCenter
+              refreshKey={reminderTick}
+              onNavigateCalendar={() => setActiveTab('calendar')}
+              onNavigateWorkspace={() => setActiveTab('workspace')}
+            />
+
             <button
               onClick={() => setPaletteOpen(true)}
-              className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#111622] hover:bg-[#161C2C] border border-white/10 text-xs text-slate-400 hover:text-slate-200 transition cursor-pointer"
+              className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#111622] hover:bg-[#161C2C] border border-white/10 text-xs text-slate-400 hover:text-slate-200 transition cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Comando rápido...</span>
-              <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/10 font-mono">
+              <Search className="w-4 h-4 text-cyan-400" />
+              <span className="hidden sm:inline">Comando rápido...</span>
+              <kbd className="hidden sm:inline text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400 border border-white/10 font-mono">
                 Ctrl+K
               </kbd>
             </button>
 
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-300">
+            <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300">
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Cofre AES-256</span>
             </div>
