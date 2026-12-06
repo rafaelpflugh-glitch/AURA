@@ -1,8 +1,11 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import QRCode from 'qrcode';
 import { z } from 'zod';
+import { getPrioritizedLanInterfaces } from '../network/lan.js';
 import type { VaultDatabase } from '../db/vaultDb.js';
 import type { SessionManager } from '../security/session.js';
 import type { GoogleConnector } from '../connectors/googleConnector.js';
@@ -1250,6 +1253,53 @@ export function createApiRouter(opts: {
 
     reminders.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     res.json({ reminders });
+  });
+
+  // ---- Mobile Connect & Offline QR Code ----
+  router.get('/network/mobile-connect', async (_req, res) => {
+    try {
+      const httpPort = Number(process.env.PORT || 3001);
+      const httpsPort = Number(process.env.HTTPS_PORT || 3443);
+      const certPath = path.resolve(process.cwd(), 'certs', 'cert.pem');
+      const keyPath = path.resolve(process.cwd(), 'certs', 'key.pem');
+      const httpsEnabled =
+        process.env.DISABLE_HTTPS !== 'true' && fs.existsSync(certPath) && fs.existsSync(keyPath);
+
+      const rawInterfaces = getPrioritizedLanInterfaces();
+      const entries =
+        rawInterfaces.length > 0
+          ? rawInterfaces
+          : [{ interfaceName: 'Localhost', ip: 'localhost', isVirtual: false }];
+
+      const qrOpts = {
+        width: 280,
+        margin: 2,
+        errorCorrectionLevel: 'M' as const,
+        color: { dark: '#090B10', light: '#FFFFFF' },
+      };
+
+      const candidates = await Promise.all(
+        entries.map(async (item) => {
+          const httpsUrl = `https://${item.ip}:${httpsPort}`;
+          const httpUrl = `http://${item.ip}:${httpPort}`;
+          const [qrDataUrlHttps, qrDataUrlHttp] = await Promise.all([
+            QRCode.toDataURL(httpsUrl, qrOpts),
+            QRCode.toDataURL(httpUrl, qrOpts),
+          ]);
+          return {
+            ...item,
+            httpsUrl,
+            httpUrl,
+            qrDataUrlHttps,
+            qrDataUrlHttp,
+          };
+        })
+      );
+
+      res.json({ httpsEnabled, httpsPort, httpPort, candidates });
+    } catch (err) {
+      sendError(res, 500, err);
+    }
   });
 
   // ---- Presentation Demo Kit ----

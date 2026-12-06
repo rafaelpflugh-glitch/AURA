@@ -15,6 +15,8 @@ import { VaultDatabase } from '../db/vaultDb.js';
 import { buildAttachmentParts } from '../studio/studio.js';
 import { clearDigitalProductsDemo, DEMO_PREFIX, loadDigitalProductsDemo } from '../studio/demoSeed.js';
 import { reprocessMeeting, safeParseJson, transcribeFullMeetingAudio } from '../meeting/copilot.js';
+import { getPrioritizedLanInterfaces } from '../network/lan.js';
+import QRCode from 'qrcode';
 
 const tempDirs: string[] = [];
 
@@ -404,5 +406,21 @@ describe('Post-Meeting Vault & Privacy', () => {
     assert.equal(remainingMeetings[0].title, 'Reunião Real da Empresa');
     assert.equal(remainingMeetings[0].title.startsWith(DEMO_PREFIX), false);
     vault.lock();
+  });
+});
+
+describe('Mobile Connect & Offline QR Code', () => {
+  it('lists LAN interfaces and generates offline PNG QR code data URLs', async () => {
+    const interfaces = getPrioritizedLanInterfaces();
+    assert.ok(Array.isArray(interfaces));
+    for (const item of interfaces) {
+      assert.equal(typeof item.interfaceName, 'string');
+      assert.equal(typeof item.ip, 'string');
+      assert.equal(typeof item.isVirtual, 'boolean');
+    }
+
+    const url = interfaces[0] ? `https://${interfaces[0].ip}:3443` : 'https://localhost:3443';
+    const dataUrl = await QRCode.toDataURL(url, { width: 280, margin: 2 });
+    assert.ok(dataUrl.startsWith('data:image/png;base64,'));
   });
 });

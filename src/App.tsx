@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Search, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { QrCode, Search, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { apiFetch, setOnVaultLocked } from './lib/api';
 import { applyUiScale, getSavedUiScale, type UiScale } from './lib/uiScale';
 import { VaultLockScreen } from './components/VaultLockScreen';
@@ -14,6 +14,7 @@ import { SettingsView } from './components/SettingsView';
 import { StudioView } from './components/StudioView';
 import { CommandPalette } from './components/CommandPalette';
 import { ReminderCenter } from './components/ReminderCenter';
+import { MobileConnectModal } from './components/MobileConnectPanel';
 import type { AppSettings, DashboardData, ProfileId } from './types';
 
 const TAB_TITLES: Record<NavTab, string> = {
@@ -37,6 +38,7 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mobileQrOpen, setMobileQrOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [uiScale, setUiScale] = useState<UiScale>(() => {
     const saved = getSavedUiScale();
@@ -203,6 +205,16 @@ export default function App() {
             />
 
             <button
+              type="button"
+              onClick={() => setMobileQrOpen(true)}
+              title="Conectar celular via QR Code"
+              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#111622] hover:bg-[#161C2C] border border-white/10 text-xs text-slate-300 hover:text-white transition cursor-pointer"
+            >
+              <QrCode className="w-4 h-4 text-cyan-400" />
+              <span>Celular</span>
+            </button>
+
+            <button
               onClick={() => setPaletteOpen(true)}
               className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#111622] hover:bg-[#161C2C] border border-white/10 text-xs text-slate-400 hover:text-slate-200 transition cursor-pointer"
             >
@@ -305,6 +317,8 @@ export default function App() {
         }}
         onLockVault={handleLockVault}
       />
+
+      <MobileConnectModal open={mobileQrOpen} onClose={() => setMobileQrOpen(false)} />
 
       {toast && (
         <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#111622]/95 border border-cyan-400/30 shadow-xl text-xs text-slate-100 flex items-center gap-2 aura-fade-in">

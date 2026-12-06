@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -12,6 +11,7 @@ import { SessionManager } from './security/session.js';
 import { GoogleConnector } from './connectors/googleConnector.js';
 import { createApiRouter } from './routes/api.js';
 import { attachLiveRelay } from './live/liveRelay.js';
+import { getLocalLanIps } from './network/lan.js';
 
 export interface AuraServerContext {
   app: express.Express;
@@ -20,19 +20,6 @@ export interface AuraServerContext {
   vault: VaultDatabase;
   sessions: SessionManager;
   isHttps: boolean;
-}
-
-function getLocalLanIps(): string[] {
-  const interfaces = os.networkInterfaces();
-  const ips: string[] = [];
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name] || []) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        ips.push(iface.address);
-      }
-    }
-  }
-  return ips;
 }
 
 export function createAuraServer(dataDir?: string): AuraServerContext {

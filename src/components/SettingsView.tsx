@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { MobileConnectCard } from './MobileConnectPanel';
 import {
   getSavedMicDeviceId,
   listAudioInputDevices,
@@ -577,14 +578,7 @@ export function SettingsView({ profileId, settings, onUpdated }: SettingsViewPro
               </div>
             </section>
 
-            <section className="bg-[#111622] border border-white/10 rounded-2xl p-5 space-y-2 text-xs text-slate-300">
-              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-cyan-400" /> Usar no Celular (PWA sem WhatsApp/Telegram)
-              </h2>
-              <p>1. Abra a AURA pelo ícone <strong>AURA.bat</strong> na Área de Trabalho do PC.</p>
-              <p>2. No celular (mesmo Wi-Fi), acesse o link <code className="px-1.5 py-0.5 rounded bg-white/5 text-cyan-300">https://...3443</code> mostrado na janela.</p>
-              <p>3. Toque em <strong>Adicionar à Tela Inicial</strong> para salvar o ícone e usar microfone + voz.</p>
-            </section>
+            <MobileConnectCard />
           </div>
         )}
       </form>
