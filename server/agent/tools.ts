@@ -253,16 +253,35 @@ export async function executeAgentTool(
     }
 
     case 'find_free_slots': {
-      const date = String(rawArgs.date || new Date().toISOString().slice(0, 10));
+      const now = new Date();
+      const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const date = String(rawArgs.date || todayLocal);
       const duration = Number(rawArgs.durationMinutes || 30);
-      const slots = vault.findFreeSlots(
+      const isToday = date === todayLocal;
+      const rawSlots = vault.findFreeSlots(
         profileId,
         date,
         duration,
         settings.workHoursStart,
-        settings.workHoursEnd
+        settings.workHoursEnd,
+        isToday ? now.getTime() : undefined
       );
-      return { date, durationMinutes: duration, slots };
+      const slots = rawSlots.map((s) => ({
+        startAt: s.startAt,
+        endAt: s.endAt,
+        localStart: new Date(s.startAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+        localEnd: new Date(s.endAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      }));
+      return {
+        date,
+        durationMinutes: duration,
+        workHoursLocal: `${settings.workHoursStart}:00-${settings.workHoursEnd}:00`,
+        slots,
+        note:
+          isToday && slots.length === 0
+            ? 'O expediente padrão de hoje já encerrou ou não há mais horários livres hoje.'
+            : undefined,
+      };
     }
 
     case 'create_event': {

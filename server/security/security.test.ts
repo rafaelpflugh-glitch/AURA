@@ -158,6 +158,26 @@ describe('VaultDatabase Encryption, Local-Only Filtering & Calendar Logic', () =
 
     const slots = vault.findFreeSlots('work', date, 60, 9, 13);
     assert.equal(slots.length, 2); // 09-10 and 11-13
+
+    const clamped = vault.findFreeSlots(
+      'work',
+      date,
+      60,
+      9,
+      13,
+      new Date(`${date}T12:00:00`).getTime()
+    );
+    assert.equal(clamped.length, 1); // only 12-13 remains
+
+    const afterWorkday = vault.findFreeSlots(
+      'work',
+      date,
+      60,
+      9,
+      13,
+      new Date(`${date}T15:00:00`).getTime()
+    );
+    assert.equal(afterWorkday.length, 0);
     vault.lock();
   });
 });

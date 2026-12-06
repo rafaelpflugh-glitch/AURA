@@ -5,6 +5,22 @@ import { PrivacyShield } from '../security/privacyShield.js';
 import { executeAgentTool, getAgentToolDeclarations } from './tools.js';
 import type { ChatMessage, ProfileId } from '../types.js';
 
+function toLocalDateStr(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getLocalTzOffsetLabel(date: Date): string {
+  const offsetMin = -date.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `UTC${sign}${hh}:${mm}`;
+}
+
 export function buildExecutiveSystemInstruction(
   vault: VaultDatabase,
   profileId: ProfileId,
@@ -14,6 +30,9 @@ export function buildExecutiveSystemInstruction(
   const settings = vault.getSettings();
   const profile = vault.getProfiles().find((p) => p.id === profileId);
   const now = new Date();
+  const localDate = toLocalDateStr(now);
+  const localTime = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const tzOffset = getLocalTzOffsetLabel(now);
 
   const fromIso = new Date(now.getTime() - 2 * 3600_000).toISOString();
   const toIso = new Date(now.getTime() + 72 * 3600_000).toISOString();
@@ -30,6 +49,13 @@ export function buildExecutiveSystemInstruction(
       title: e.title,
       startAt: e.startAt,
       endAt: e.endAt,
+      localStart: new Date(e.startAt).toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      localEnd: new Date(e.endAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       location: e.location,
     })),
     openTasks: openTasks.map((t) => ({
@@ -49,7 +75,8 @@ export function buildExecutiveSystemInstruction(
   return [
     `Você é AURA, assistente executiva pessoal, secretária estratégica e copiloto de trabalho altamente inteligente, proativa e discreta.`,
     `Responda sempre em Português do Brasil claro, elegante, direto e acionável.`,
-    `Data e hora atual local: ${now.toString()} (${now.toISOString()}).`,
+    `Data e hora atual local do usuário: ${localDate} às ${localTime} (${tzOffset}).`,
+    `Regra de fuso horário: Sempre raciocine e apresente horários no fuso horário LOCAL (${tzOffset}) — nunca mostre horários em UTC ao usuário.`,
     `Contexto/Perfil ativo: ${profile?.name ?? profileId} — ${profile?.description ?? ''}.`,
     `Horário útil padrão: ${settings.workHoursStart}h às ${settings.workHoursEnd}h.`,
     `Conector de E-mail (Gmail): ${connector.enabled && connector.gmailRead ? 'HABILITADO (somente leitura/rascunho)' : 'DESATIVADO — o usuário se organiza por voz, notas e agenda local, NÃO sugira e-mails a menos que peça'}.`,
@@ -71,8 +98,19 @@ export async function runAgentChat(opts: {
   conversationId: string;
   userMessage: string;
   modelOverride?: string;
+  useHistory?: boolean;
+  saveToConversation?: boolean;
 }): Promise<{ assistantMessage: ChatMessage; redactedCount: number }> {
-  const { vault, google, profileId, conversationId, userMessage, modelOverride } = opts;
+  const {
+    vault,
+    google,
+    profileId,
+    conversationId,
+    userMessage,
+    modelOverride,
+    useHistory = true,
+    saveToConversation = true,
+  } = opts;
   const apiKey = vault.getSecret('gemini_api_key');
   if (!apiKey) {
     throw new Error('Chave da Gemini API não configurada. Vá em Configurações > Motor de IA.');
@@ -83,17 +121,18 @@ export async function runAgentChat(opts: {
   const shield = new PrivacyShield(settings.privacyShieldEnabled, settings.customConfidentialTerms);
   const redactionMap = new Map<string, string>();
 
-  // Save raw user message in encrypted DB
-  vault.addMessage(conversationId, 'user', userMessage);
-
-  // Build masked conversation history (last 16 messages)
-  const history = vault.listMessages(conversationId, 16);
+  // Build masked conversation history without persisting userMessage before completion
+  const history = useHistory ? vault.listMessages(conversationId, 16) : [];
   const contents: Content[] = history.map((msg) => {
     const masked = shield.redactValue(msg.content, redactionMap).value;
     return {
       role: msg.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: masked }],
     };
+  });
+  contents.push({
+    role: 'user',
+    parts: [{ text: shield.redactValue(userMessage, redactionMap).value }],
   });
 
   const systemInstruction = buildExecutiveSystemInstruction(vault, profileId, shield, redactionMap);
@@ -158,7 +197,20 @@ export async function runAgentChat(opts: {
   }
 
   const unmaskedText = shield.unmask(finalText || 'Concluído.', redactionMap);
-  const assistantMessage = vault.addMessage(conversationId, 'assistant', unmaskedText, actionsTaken);
+  let assistantMessage: ChatMessage;
+  if (saveToConversation) {
+    vault.addMessage(conversationId, 'user', userMessage);
+    assistantMessage = vault.addMessage(conversationId, 'assistant', unmaskedText, actionsTaken);
+  } else {
+    assistantMessage = {
+      id: `ephemeral_${Date.now()}`,
+      conversationId,
+      role: 'assistant',
+      content: unmaskedText,
+      actionsTaken,
+      createdAt: new Date().toISOString(),
+    };
+  }
 
   vault.addAuditLog({
     profileId,
@@ -178,10 +230,16 @@ export async function organizeDayWithAi(opts: {
   dateStr: string;
 }): Promise<{ assistantMessage: ChatMessage; redactedCount: number }> {
   const convId = opts.vault.getOrCreateDefaultConversation(opts.profileId);
+  const now = new Date();
+  const targetDate = opts.dateStr || toLocalDateStr(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowStr = toLocalDateStr(tomorrow);
+
   const prompt = [
-    `Analise minha agenda e minhas tarefas pendentes para o dia ${opts.dateStr}.`,
-    `Use find_free_slots para o dia ${opts.dateStr} e list_tasks.`,
-    `Organize um plano prático e inteligente para o dia: sugira blocos de foco para as tarefas prioritárias nos horários livres, avise sobre qualquer gargalo ou conflito e crie blocos na agenda apenas se forem tarefas urgentes/alta prioridade com prazo próximo — caso contrário, apresente o plano estruturado por horários para eu aprovar.`,
+    `Organize meu dia para ${targetDate} (sem repetir pedidos antigos).`,
+    `Use find_free_slots para ${targetDate} e list_tasks.`,
+    `Se o horário útil de hoje (${targetDate}) já tiver encerrado ou não restarem janelas livres hoje, resuma o restante da noite e também consulte find_free_slots para amanhã (${tomorrowStr}) para propor blocos concretos de foco nos horários locais livres.`,
+    `Crie blocos na agenda apenas para tarefas urgentes/alta prioridade com prazo imediato; caso contrário, apresente o plano estruturado por horários locais para eu aprovar.`,
   ].join(' ');
 
   return runAgentChat({
@@ -190,5 +248,7 @@ export async function organizeDayWithAi(opts: {
     profileId: opts.profileId,
     conversationId: convId,
     userMessage: prompt,
+    useHistory: false,
+    saveToConversation: false,
   });
 }

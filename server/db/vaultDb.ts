@@ -622,7 +622,8 @@ export class VaultDatabase {
     dateStr: string, // YYYY-MM-DD
     durationMinutes = 30,
     workStartHour = 9,
-    workEndHour = 18
+    workEndHour = 18,
+    minStartMs?: number
   ): Array<{ startAt: string; endAt: string }> {
     const dayStart = new Date(`${dateStr}T${String(workStartHour).padStart(2, '0')}:00:00`);
     const dayEnd = new Date(`${dateStr}T${String(workEndHour).padStart(2, '0')}:00:00`);
@@ -630,18 +631,23 @@ export class VaultDatabase {
       return [];
     }
 
+    const effectiveStartMs = minStartMs ? Math.max(dayStart.getTime(), minStartMs) : dayStart.getTime();
+    if (effectiveStartMs >= dayEnd.getTime()) {
+      return [];
+    }
+
     const events = this.listEvents({
       profileId,
-      from: dayStart.toISOString(),
+      from: new Date(effectiveStartMs).toISOString(),
       to: dayEnd.toISOString(),
     });
 
     const slots: Array<{ startAt: string; endAt: string }> = [];
-    let cursor = dayStart.getTime();
+    let cursor = effectiveStartMs;
     const minDurationMs = durationMinutes * 60_000;
 
     for (const ev of events) {
-      const evStart = Math.max(dayStart.getTime(), new Date(ev.startAt).getTime());
+      const evStart = Math.max(effectiveStartMs, new Date(ev.startAt).getTime());
       const evEnd = Math.min(dayEnd.getTime(), new Date(ev.endAt).getTime());
       if (evStart - cursor >= minDurationMs) {
         slots.push({

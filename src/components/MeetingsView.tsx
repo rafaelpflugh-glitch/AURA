@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiFetch, buildWsUrl } from '../lib/api';
+import { MarkdownText } from './MarkdownText';
 import {
   arrayBufferToBase64,
   createMixedAudioStream,
@@ -746,8 +747,8 @@ export function MeetingsView({ profileId, onDataMutated }: MeetingsViewProps) {
                       <Copy className="w-3.5 h-3.5" /> {copiedAta ? 'Copiada!' : 'Copiar Ata'}
                     </button>
                   </div>
-                  <div className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed bg-[#090B10] p-4 rounded-xl border border-white/8">
-                    {selected.executiveSummary}
+                  <div className="text-xs text-slate-200 bg-[#090B10] p-4 rounded-xl border border-white/8">
+                    <MarkdownText content={selected.executiveSummary} />
                   </div>
                 </div>
               )}

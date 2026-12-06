@@ -11,6 +11,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { MarkdownText } from './MarkdownText';
 import type { DashboardData, ProfileId } from '../types';
 import type { NavTab } from './SidebarNav';
 
@@ -60,7 +61,8 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
     setCmdReply(null);
     setCmdActions([]);
     try {
-      const today = new Date().toISOString().slice(0, 10);
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const res = await apiFetch<{
         assistantMessage: { content: string; actionsTaken: Array<{ tool: string; summary: string }> };
       }>('/agent/organize-day', {
@@ -161,7 +163,7 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
         </form>
 
         {cmdReply && (
-          <div className="p-3.5 rounded-xl bg-[#090B10] border border-indigo-500/25 text-xs text-slate-200 space-y-2 whitespace-pre-wrap">
+          <div className="p-3.5 rounded-xl bg-[#090B10] border border-indigo-500/25 text-xs text-slate-200 space-y-2">
             {cmdActions.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {cmdActions.map((a, i) => (
@@ -171,7 +173,7 @@ export function DashboardView({ profileId, data, onRefresh, onNavigate }: Dashbo
                 ))}
               </div>
             )}
-            <p className="leading-relaxed">{cmdReply}</p>
+            <MarkdownText content={cmdReply} />
           </div>
         )}
       </div>

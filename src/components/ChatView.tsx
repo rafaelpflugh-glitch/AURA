@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Send, Sparkles, Trash2, CheckCircle2, Cpu, Mic } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { MarkdownText } from './MarkdownText';
 import type { ChatMessage, ProfileId } from '../types';
 
 interface ChatViewProps {
@@ -186,7 +187,11 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
                   ))}
                 </div>
               )}
-              <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
+              {m.role === 'user' ? (
+                <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
+              ) : (
+                <MarkdownText content={m.content} />
+              )}
             </div>
           </div>
         ))}
