@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Send, Trash2, CheckCircle2, Mic } from 'lucide-react';
+import { Send, Sparkles, Trash2, CheckCircle2, Cpu, Mic } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { MarkdownText } from './MarkdownText';
 import type { ChatMessage, ProfileId } from '../types';
@@ -12,17 +12,17 @@ interface ChatViewProps {
 }
 
 const CHAT_MODEL_OPTIONS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Rápido)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Agente)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Avançado)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Raciocínio)' },
 ];
 
 const QUICK_PROMPTS = [
-  'Organize minha agenda de amanhã com blocos de foco',
-  'Quais são minhas prioridades mais urgentes?',
-  'Monte uma pauta objetiva para minha próxima reunião',
-  'Transforme minhas ideias em tarefas organizadas',
+  'Organize minha agenda de hoje e sugira blocos de foco',
+  'Quais são minhas prioridades mais urgentes agora?',
+  'Crie uma pauta executiva para minha próxima reunião',
+  'Anote minhas ideias de projeto e transforme em tarefas',
 ];
 
 export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }: ChatViewProps) {
@@ -97,49 +97,58 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8rem)] md:h-[calc(100vh-4rem)] max-w-3xl mx-auto">
-      {/* Quiet Header */}
-      <div className="pb-3 border-b border-white/[0.06] flex items-center justify-between gap-2">
+    <div className="flex flex-col h-[calc(100vh-8.5rem)] md:h-[calc(100vh-3rem)] bg-[#111622] border border-white/10 rounded-2xl overflow-hidden">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-white/8 flex flex-wrap items-center justify-between gap-2 bg-[#0D1018]">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-white">Conversar</span>
-          <span className="text-xs text-zinc-500">· {profileId === 'work' ? 'Trabalho' : 'Pessoal'}</span>
+          <Sparkles className="w-4 h-4 text-cyan-400" />
+          <span className="text-sm font-semibold text-white">Assistente Executiva AURA</span>
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400">
+            {profileId === 'work' ? 'Trabalho' : 'Pessoal'}
+          </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <select
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            className="bg-[#111318] border border-white/[0.08] rounded-lg px-2.5 py-1 text-xs text-zinc-300 focus:outline-none"
-          >
-            {CHAT_MODEL_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id} className="bg-[#111318]">
-                {opt.label}
-              </option>
-            ))}
-            {!CHAT_MODEL_OPTIONS.some((o) => o.id === model) && (
-              <option value={model} className="bg-[#111318]">
-                {model}
-              </option>
-            )}
-          </select>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 bg-[#090B10] border border-white/10 rounded-lg px-2 py-1 text-xs">
+            <Cpu className="w-3.5 h-3.5 text-indigo-400" />
+            <select
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              className="bg-transparent text-slate-200 focus:outline-none text-xs"
+            >
+              {CHAT_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#111622]">
+                  {opt.label}
+                </option>
+              ))}
+              {!CHAT_MODEL_OPTIONS.some((o) => o.id === model) && (
+                <option value={model} className="bg-[#111622]">
+                  {model}
+                </option>
+              )}
+            </select>
+          </div>
           <button
             onClick={handleClear}
             title="Limpar conversa"
-            className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-white/5 cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Airy Message Stream */}
-      <div className="flex-1 overflow-y-auto py-6 space-y-6">
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {messages.length === 0 && (
-          <div className="py-12 text-center space-y-6 max-w-md mx-auto">
-            <div className="space-y-1.5">
-              <h3 className="text-lg font-medium text-white">Como posso ajudar?</h3>
-              <p className="text-xs text-zinc-500">
-                Agenda sem conflitos, tarefas organizadas, anotações e decisões com sigilo.
+          <div className="py-10 text-center space-y-4 max-w-lg mx-auto">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center">
+              <Sparkles className="w-6 h-6 text-cyan-400" />
+            </div>
+            <div>
+              <h3 className="text-base font-medium text-white">Como posso ajudar agora?</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Eu crio compromissos sem conflito, organizo tarefas, faço anotações e guardo seu contexto com sigilo.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
@@ -147,7 +156,7 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
                 <button
                   key={q}
                   onClick={() => sendMessage(q)}
-                  className="p-3 rounded-xl bg-[#111318] border border-white/[0.06] hover:border-white/20 text-xs text-zinc-300 transition cursor-pointer"
+                  className="p-3 rounded-xl bg-[#090B10] border border-white/8 hover:border-cyan-500/40 text-xs text-slate-300 transition cursor-pointer"
                 >
                   {q}
                 </button>
@@ -156,21 +165,21 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
           </div>
         )}
 
-        {messages.map((m) =>
-          m.role === 'user' ? (
-            <div key={m.id} className="flex justify-end">
-              <div className="max-w-[82%] rounded-2xl px-4 py-2.5 text-sm bg-white/[0.08] text-zinc-100 whitespace-pre-wrap leading-relaxed">
-                {m.content}
-              </div>
-            </div>
-          ) : (
-            <div key={m.id} className="space-y-2 text-sm text-zinc-200 pr-4">
+        {messages.map((m) => (
+          <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div
+              className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm space-y-2 ${
+                m.role === 'user'
+                  ? 'bg-indigo-600/90 text-white'
+                  : 'bg-[#090B10] border border-white/8 text-slate-200'
+              }`}
+            >
               {m.actionsTaken && m.actionsTaken.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {m.actionsTaken.map((a, idx) => (
                     <span
                       key={idx}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px]"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px]"
                     >
                       <CheckCircle2 className="w-3 h-3" />
                       {a.summary}
@@ -178,17 +187,25 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
                   ))}
                 </div>
               )}
-              <MarkdownText content={m.content} />
+              {m.role === 'user' ? (
+                <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
+              ) : (
+                <MarkdownText content={m.content} />
+              )}
             </div>
-          )
-        )}
+          </div>
+        ))}
 
         {loading && (
-          <div className="text-xs text-zinc-500 animate-pulse">AURA está pensando...</div>
+          <div className="flex justify-start">
+            <div className="px-4 py-3 rounded-2xl bg-[#090B10] border border-white/8 text-xs text-cyan-300 animate-pulse">
+              AURA está raciocinando e verificando sua agenda...
+            </div>
+          </div>
         )}
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300">
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
             {error}
           </div>
         )}
@@ -196,29 +213,26 @@ export function ChatView({ profileId, defaultModel, onDataMutated, onOpenVoice }
         <div ref={bottomRef} />
       </div>
 
-      {/* Minimal Floating Pill Composer */}
-      <form
-        onSubmit={handleSubmit}
-        className="bg-[#111318] border border-white/[0.08] focus-within:border-white/25 rounded-2xl p-2 flex items-center gap-2 transition"
-      >
+      {/* Input */}
+      <form onSubmit={handleSubmit} className="p-3 border-t border-white/8 bg-[#0D1018] flex gap-2">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Escreva para a AURA..."
-          className="flex-1 bg-transparent px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+          placeholder="Escreva o que precisa planejar, agendar ou anotar..."
+          className="flex-1 bg-[#090B10] border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
         />
         <button
           type="button"
           onClick={onOpenVoice}
           title="Falar com AURA (Alt+A)"
-          className="p-2.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+          className="px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-cyan-300 flex items-center justify-center cursor-pointer"
         >
           <Mic className="w-4 h-4" />
         </button>
         <button
           type="submit"
           disabled={loading || !input.trim()}
-          className="p-2.5 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 disabled:opacity-40 transition cursor-pointer"
+          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-slate-950 font-semibold text-sm flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
         >
           <Send className="w-4 h-4" />
         </button>

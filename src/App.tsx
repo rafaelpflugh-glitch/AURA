@@ -70,8 +70,8 @@ export default function App() {
 
   if (vaultState === 'loading') {
     return (
-      <div className="min-h-screen bg-[#0A0B0E] flex items-center justify-center text-xs text-zinc-500">
-        Verificando cofre...
+      <div className="min-h-screen bg-[#090B10] flex items-center justify-center text-sm text-slate-400">
+        Verificando cofre criptografado...
       </div>
     );
   }
@@ -89,7 +89,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0A0B0E] text-zinc-100 flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#090B10] text-slate-100 flex flex-col md:flex-row">
       <SidebarNav
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -100,14 +100,13 @@ export default function App() {
         onOpenVoice={() => setVoiceOpen(true)}
       />
 
-      <main className="flex-1 px-4 py-5 md:px-10 md:py-8 pb-24 md:pb-10 max-w-5xl w-full mx-auto overflow-y-auto">
+      <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-7xl w-full mx-auto overflow-y-auto">
         {activeTab === 'dashboard' && (
           <DashboardView
             profileId={profileId}
             data={dashboard}
             onRefresh={refreshData}
             onNavigate={setActiveTab}
-            onOpenVoice={() => setVoiceOpen(true)}
           />
         )}
         {activeTab === 'chat' && (
@@ -144,7 +143,7 @@ export default function App() {
         profileId={profileId}
         open={voiceOpen}
         onOpenChange={setVoiceOpen}
-        hideFloatingButton={activeTab === 'chat' || activeTab === 'dashboard'}
+        hideFloatingButton={activeTab === 'chat'}
         onDataMutated={refreshData}
         onGoToSettings={() => setActiveTab('settings')}
       />
