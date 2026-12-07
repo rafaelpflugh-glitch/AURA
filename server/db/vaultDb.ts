@@ -216,7 +216,9 @@ export class VaultDatabase {
     } catch {
       zeroCandidates();
       this.lock();
-      throw new Error('Senha mestra incorreta.');
+      throw new Error(
+        'Senha validada, mas o arquivo aura.vault.enc não pôde ser decifrado (pode ter sido salvo por uma sessão antiga corrompida).'
+      );
     }
   }
 
@@ -245,6 +247,13 @@ export class VaultDatabase {
     const encrypted = encryptBuffer(rawBytes, this.dbKey);
     const tmpPath = `${this.vaultPath}.tmp`;
     fs.writeFileSync(tmpPath, encrypted);
+    if (fs.existsSync(this.vaultPath)) {
+      try {
+        fs.copyFileSync(this.vaultPath, `${this.vaultPath}.bak`);
+      } catch {
+        // ignore backup copy failure
+      }
+    }
     fs.renameSync(tmpPath, this.vaultPath);
   }
 
