@@ -1,6 +1,8 @@
 # AURA — Assistente Executiva, Secretária & Copiloto de Reuniões
 
-**AURA** é uma assistente pessoal e profissional inteligente construída como **PWA (PC & Celular)**, com cofre local criptografado, proteção ativa de dados sensíveis, organização autônoma de agenda/tarefas e copiloto de reuniões ao vivo por voz — sem depender de aplicativos de terceiros como WhatsApp ou Telegram.
+**AURA** é uma assistente pessoal e profissional inteligente construída como **PWA (PC & Celular)**, com cofre local criptografado, proteção ativa de dados sensíveis, lembretes discretos com sigilo, Estúdio de Painéis & Brainstorming, organização autônoma de agenda/tarefas e copiloto de reuniões ao vivo com Central Pós-Reunião — sem depender de aplicativos de terceiros como WhatsApp ou Telegram.
+
+> **Manual completo passo a passo:** consulte o [GUIA_DE_USO.md](./GUIA_DE_USO.md) para instruções detalhadas de instalação, configuração da Gemini API, conexão por QR Code no celular, uso em reuniões e roteiro de demonstração.
 
 ---
 
@@ -15,7 +17,10 @@
 ### 2. Inteligência Executiva (`@google/genai`)
 - **Dois Contextos Isolados**: alterne instantaneamente entre **Trabalho** (`work`, sigilo padrão `restricted`) e **Pessoal** (`personal`, sigilo padrão `normal`).
 - **Execução Autônoma de Ferramentas**: cria e atualiza compromissos verificando conflitos de horário, encontra janelas livres (`findFreeSlots`), organiza o dia com blocos de foco (`Organizar meu dia com IA`), gerencia tarefas, anotações e memória de longo prazo.
-- **Modelos Configuráveis**: `gemini-2.5-flash` para agilidade no dia a dia ou `gemini-2.5-pro` para raciocínio estratégico.
+- **Modelos Configuráveis**: `gemini-3.5-flash-lite` (padrão ágil) ou listagem automática de modelos disponíveis na sua conta Gemini API, além de `gemini-3.1-flash-live-preview` para voz ao vivo.
+- **Lembretes Discretos com Sigilo**: alertas na tela e notificações do sistema para compromissos/prazos sem expor o título real em telas compartilhadas.
+- **Estúdio & Painéis**: geração de painéis executivos (KPIs, gráficos, tabelas, timelines) e quadros de Brainstorming com Matriz Impacto × Esforço, anexos CSV/PDF e pesquisa na web.
+- **Conexão Móvel por QR Code Offline**: modal de QR Code local (`GET /api/network/mobile-connect`) com suporte a múltiplas sessões simultâneas (PC + Celular).
 
 ### 3. Voz ao Vivo ("Chamar AURA") & Cockpit de Reuniões
 - **Orbe de Voz Global (`Alt+A`)**: conversa bidirecional em tempo real via **Gemini Live API** (`16 kHz` entrada / `24 kHz` saída com interrupção natural) e execução de ferramentas por comando de voz.
